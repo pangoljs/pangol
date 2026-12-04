@@ -13,6 +13,7 @@ import {
   t,
 } from '../../src/index.js'
 import { findProblems } from '../../src/runtime/app.js'
+import { nodeHeader } from '../../src/runtime/node-http.js'
 
 describe('defineConfig and basePath', () => {
   it('routes requests under basePath and rejects non-canonical basePath at startup', async () => {
@@ -167,5 +168,16 @@ describe('pangolExpress adapter', () => {
     } finally {
       await new Promise<void>((r) => server.close(() => r()))
     }
+  })
+
+  it('nodeHeader falls back to rawHeaders when req.headersDistinct is undefined (Bun node:http)', () => {
+    const fakeBunReq = {
+      headers: { host: 'localhost' },
+      rawHeaders: ['Host', 'localhost', 'Cookie', 'a=1', 'cookie', 'b=2', 'Authorization', 'Bearer one', 'Authorization', 'Bearer two'],
+    } as unknown as IncomingMessage
+    expect(nodeHeader(fakeBunReq, 'host')).toBe('localhost')
+    expect(nodeHeader(fakeBunReq, 'cookie')).toBe('a=1; b=2')
+    expect(nodeHeader(fakeBunReq, 'authorization')).toBe('Bearer one, Bearer two')
+    expect(nodeHeader(fakeBunReq, 'x-missing')).toBeNull()
   })
 })

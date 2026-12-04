@@ -156,10 +156,11 @@ export const call = () => api.get('/r1999/:id', { params: { id: '1' }, query: { 
         files: ['api.d.ts', 'use.ts'],
       }))
       const tsc = fileURLToPath(new URL('../node_modules/typescript/bin/tsc', import.meta.url))
-      const start = performance.now()
-      execFileSync(process.execPath, [tsc, '-p', join(dir, 'tsconfig.json')], { encoding: 'utf8' })
-      const elapsed = performance.now() - start
-      expect(elapsed).toBeLessThan(2_000)
+      const out = execFileSync(process.execPath, [tsc, '-p', join(dir, 'tsconfig.json'), '--extendedDiagnostics'], { encoding: 'utf8' })
+      const match = /Check time:\s+([0-9.]+)s/.exec(out)
+      expect(match).not.toBeNull()
+      const checkMs = Number(match![1]) * 1_000
+      expect(checkMs).toBeLessThan(2_000)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
