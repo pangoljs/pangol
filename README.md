@@ -4,10 +4,11 @@
   Common vulnerabilities become build errors. Every risky change shows up in the PR.</p>
 
   <p>
-    <a href="https://npmjs.com"><img src="https://shields.io" alt="npm version" /></a>
-    <a href="https://github.com"><img src="https://shields.io" alt="MIT License" /></a>
-    <img src="https://shields.io" alt="Status: Alpha" />
+    <a href="https://npmjs.com"><strong>npm: 0.1.0-alpha</strong></a> •
+    <a href="https://github.com"><strong>MIT License</strong></a> •
+    <strong>Status: Alpha</strong>
   </p>
+
 </div>
 
 ---
