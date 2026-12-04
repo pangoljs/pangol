@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.0
+
+AI-native, edge adapters, ejectability, and schema migrations (completing v0.2 + v0.3 milestones).
+
+### v0.3 AI-Native & Edge
+- **Agent tokens & narrow scopes**: `issueAgentToken` / `verifyAgentToken` (Web Crypto HMAC-SHA256), `User.scopes`, and `auth: { permission?, scope? }` enforced in the request pipeline (403 on missing scope)
+- **Opt-in MCP server (`pangol/mcp`)**: `createMcpServer({ routes, app, docs })` exposes routes with `mcp: true` or `mcp: { name, description }` plus optional `pangol_docs`; every `tools/call` goes through `app.fetch()`
+- **Cloudflare Workers adapter (`pangol/workers`) & `C15` check**: `createWorkersHandler` forwards `CF-Connecting-IP`; `pangol check` warns (`C15`) on `node:*` imports or `onShutdown` when `runtime: 'workers'`
+- **`pangol eject --to hono`**: exports checked routes into standalone Hono code with copied strict/response-filter helpers and explicit security warning
+- **OpenTelemetry (`pangol/otel`)**: `withOtel(app, { tracer })` with W3C `traceparent` parsing/propagation and `createMemoryTracer`
+- **`pangol migrate generate <name>`**: compares `t.model()` exports against `migrations/snapshot.json`, emits reviewable `.up.sql`/`.down.sql`, marks destructive operations, flags ambiguous drop+add renames, and exits non-zero unless `--allow-destructive`
+- **`pangol docs [--out llms.txt]`**: generates single-page `llms.txt` reference whose embedded route/auth code examples pass `pangol check`
+
+### v0.2 Production Readiness
+- **Magic-byte upload validation**: `t.file({ maxSize, types })` inspects actual file signatures (`peekStream`, `detectMime`, `matchesAllowedMime`, returning 415 on mismatch) without buffering entire files
+- **Pagination & Standard Schema v1**: `t.pagination()` helper and build-time compilation of Standard Schema v1 (`~standard.jsonSchema`) with rule `C11` (`additionalProperties: false` on response)
+- **List `scope`, distributed stores & PII redaction**: per-route `scope` predicate checked in `manifest`/`diff`; pluggable `RateLimitStore` and `IdempotencyStore` (`idempotent` route option, `Idempotency-Key` header, 409 mismatch, `idempotent-replayed`); `redactForLog`, `redactHeaders`, `redactErrorText`
+- **Streaming, webhooks & TanStack Query**: `t.stream()` / `c.sse()` over Web `ReadableStream`, `rawBody: true` + constant-time `verifyWebhookHmac`, and `pangol/query` (`createQueryClient`)
+- **Database introspection**: `pangol db pull` & `pangol db diff` supporting Postgres, MySQL, SQLite, Prisma, and Drizzle schemas (`src/models.gen.ts`)
+
 ## 0.1.0-beta.0
 
 First beta release completing the v0.1 core feature set.

@@ -1,5 +1,6 @@
 // Input validators: params, query and body. Each schema compiles once into closures that build a
 // NEW value holding declared fields only, so undeclared input (mass assignment) never reaches a handler.
+import { matchesAllowedMime } from '../core/magic.js'
 import { Reject, safeSegment, type FilePart } from '../core/strict.js'
 import { toDef, type SchemaDef } from './def.js'
 import { toDecimal, toMinor } from '../money.js'
@@ -115,11 +116,12 @@ function compile(def: SchemaDef, field: string, coerce: boolean): Check {
       }
     }
     case 'file': {
-      const { maxSize } = def
+      const { maxSize, types } = def
       return (v) => {
         if (!isFilePart(v)) fail(field, 'must be a file')
         const file = v as FilePart
         if (maxSize !== undefined && file.data.byteLength > maxSize) throw new Reject(413, 'file_too_large')
+        if (types !== undefined && !matchesAllowedMime(file.data, file.type, types).ok) throw new Reject(415, 'unsupported_file_type')
         return file
       }
     }
@@ -144,8 +146,8 @@ function compile(def: SchemaDef, field: string, coerce: boolean): Check {
         return out
       }
     }
-    case 'empty':
-      throw new TypeError(`${field}: t.empty() describes a response, not an input`)
+    case 'empty': case 'stream':
+      throw new TypeError(`${field}: t.${def.kind}() describes a response, not an input`)
   }
 }
 

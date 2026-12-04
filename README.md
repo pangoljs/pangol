@@ -4,16 +4,16 @@
   Common vulnerabilities become build errors. Every risky change shows up in the PR.</p>
 
   <p>
-    <a href="https://www.npmjs.com/package/pangol"><strong>npm: 0.1.0-beta.0</strong></a> •
+    <a href="https://www.npmjs.com/package/pangol"><strong>npm: 0.3.0</strong></a> •
     <a href="LICENSE"><strong>MIT License</strong></a> •
-    <strong>Status: Beta</strong>
+    <strong>v0.3 AI-Native &amp; Edge</strong>
   </p>
 
 </div>
 
 ---
 
-**Status: beta (`0.1.0-beta.0`).** `npm install pangol@beta` (or `npx create-pangol@latest`) gives you the v0.1 beta. See [current status](docs/HANDOFF.md), the [specification](docs/SPEC.md), [architecture decisions](docs/DECISIONS.md), and [proof-of-concept experiments](poc/).
+**Version: `0.3.0`.** `npm install pangol` (or `npx create-pangol@latest`) includes v0.1 Core, v0.2 Production Readiness, and v0.3 AI-Native & Edge. See [current status](docs/HANDOFF.md), the [specification](docs/SPEC.md), [architecture decisions](docs/DECISIONS.md), [AI single-page docs (`llms.txt`)](llms.txt), and [proof-of-concept experiments](poc/).
 
 ## Benchmarks & Proof-of-Concept Results
 
@@ -52,7 +52,7 @@ npm install pangol@beta
 
 * **Secure by construction:** Every route must declare `auth`, input/output schemas, and an `owner` rule when acting on `:id` params—missing any of these fails `pangol check` and app startup.
 * **Reviewable in seconds:** Inspect security-relevant PR changes with `pangol diff main..HEAD` (auth downgrades, owner changes, newly exposed fields).
-* **Fast & Portable:** Compiles schemas ahead-of-time with zero runtime dependencies. Runs on Node, Bun, any `fetch` runtime, or inside Express (`pangol/express`), with OpenAPI 3.1 and a generated typed client (`pangol/client`).
+* **Fast & Portable:** Compiles schemas ahead-of-time with zero runtime dependencies. Runs on Node, Bun, Cloudflare Workers (`pangol/workers`), any `fetch` runtime, or inside Express (`pangol/express`), with OpenAPI 3.1, typed client (`pangol/client`), TanStack Query helpers (`pangol/query`), OpenTelemetry (`pangol/otel`), and opt-in MCP (`pangol/mcp`).
 
 ### Example Route & CLI Checks
 

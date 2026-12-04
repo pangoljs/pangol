@@ -22,7 +22,7 @@ for (const runtime of ['node', 'bun']) {
     const dir = join(root, 'my-app')
     const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
     assert.equal(pkg.name, 'my-app')
-    assert.equal(pkg.dependencies.pangol, '0.1.0-beta.0')
+    assert.equal(pkg.dependencies.pangol, '0.3.0')
     assert.deepEqual(Object.keys(pkg.scripts).sort(), ['build', 'check', 'dev', 'start', 'test'])
     assert.match(readFileSync(join(dir, 'src/server.ts'), 'utf8'), new RegExp(`pangol/${runtime}`))
     assert.match(readFileSync(join(dir, 'AGENTS.md'), 'utf8'), /npm run check/)

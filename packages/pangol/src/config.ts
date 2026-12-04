@@ -1,6 +1,6 @@
 import type { CorsOptions } from './runtime/cors.js'
 
-export type Runtime = 'node' | 'bun' | 'fetch'
+export type Runtime = 'node' | 'bun' | 'fetch' | 'workers'
 /**
  * Trusted reverse proxy configuration for resolving client IP (`c.ip` and rate limiting).
  * - `false` (default): ignore `X-Forwarded-For`; use socket/runtime peer address only.
@@ -8,6 +8,8 @@ export type Runtime = 'node' | 'bun' | 'fetch'
  * - `string[]` / `(ip) => boolean`: walk `X-Forwarded-For` right-to-left skipping trusted hops.
  */
 export type TrustProxy = boolean | readonly string[] | ((ip: string) => boolean)
+
+export type ModelSource = 'database' | 'framework'
 
 export interface PangolConfig {
   readonly runtime?: Runtime
@@ -17,6 +19,7 @@ export interface PangolConfig {
   readonly cors?: CorsOptions
   readonly limits?: { readonly body?: number }
   readonly trustProxy?: TrustProxy
+  readonly models?: { readonly source?: ModelSource | Readonly<Record<string, ModelSource>> }
 }
 
 /** Declare project configuration in `pangol.config.ts` (SPEC section 4). */

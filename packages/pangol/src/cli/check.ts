@@ -1,14 +1,16 @@
 // `pangol check` (SPEC section 9): load every route file the way the app will, run the startup
 // checks of createApp, then the rules that need the handler's AST. Nothing is started or served.
 /// <reference types="node" />
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type TS from 'typescript'
 import type { AuthDefinition, User } from '../auth.js'
+import type { PangolConfig, Runtime } from '../config.js'
 import { findProblems, type RouteKey } from '../runtime/app.js'
-import { Schema } from '../schema.js'
+import { isSchemaLike, toDef } from '../runtime/def.js'
 import { analyze } from './analyze.js'
+import { findProjectFile, loadProjectConfig } from './build.js'
 import { routeFromFile } from './files.js'
 
 export interface CheckOptions {
@@ -18,6 +20,7 @@ export interface CheckOptions {
   readonly routes?: string
   /** Default 'src/auth.ts' (or .js), when it exists. */
   readonly auth?: string
+  readonly runtime?: Runtime
   readonly ts: typeof TS
 }
 
@@ -26,6 +29,7 @@ export interface Finding {
   readonly key?: string
   /** The check number of SPEC section 9, e.g. 'C6'. */
   readonly rule?: string
+  readonly severity?: 'error' | 'warning'
   readonly what: string
   readonly fix: string
 }
@@ -38,6 +42,7 @@ export interface LoadedRoute {
 
 export interface CheckResult {
   readonly findings: readonly Finding[]
+  readonly warnings?: readonly Finding[]
   readonly routes: readonly LoadedRoute[]
   readonly auth?: AuthDefinition<User>
   readonly authFile?: string
@@ -106,7 +111,56 @@ export async function check(options: CheckOptions): Promise<CheckResult> {
     })
   }
   for (const route of routes) findings.push(...handlerRules(ts, route))
-  return { findings, routes, ...(auth !== undefined && { auth }), ...(authFile !== undefined && { authFile }) }
+  const warnings: Finding[] = []
+  const runtime =
+    options.runtime ?? (await loadProjectConfig(root).catch((): { config: PangolConfig } => ({ config: {} }))).config.runtime
+  if (runtime === 'workers') warnings.push(...workersWarnings(ts, root))
+  return { findings, ...(warnings.length > 0 && { warnings }), routes, ...(auth !== undefined && { auth }), ...(authFile !== undefined && { authFile }) }
+}
+
+const EDGE_INCOMPATIBLE = new Set([
+  'node:fs', 'node:http', 'node:https', 'node:net', 'node:tls', 'node:child_process', 'node:worker_threads', 'node:sqlite',
+  'fs', 'http', 'https', 'net', 'tls', 'child_process', 'pangol/node', 'pangol/express', 'pg', 'better-sqlite3',
+])
+
+// SPEC section 9 rule C15: warn when runtime is 'workers' and code imports Node-only APIs or defines onShutdown.
+function workersWarnings(ts: typeof TS, root: string): Finding[] {
+  const out: Finding[] = []
+  const srcDir = join(root, 'src')
+  if (existsSync(srcDir)) {
+    const allFiles = readdirSync(srcDir, { recursive: true, withFileTypes: true })
+      .filter((d) => d.isFile() && /\.(m?)[jt]s$/.test(d.name))
+    for (const d of allFiles) {
+      const full = join(d.parentPath, d.name)
+      const rel = posix(relative(root, full))
+      const text = readFileSync(full, 'utf8')
+      for (const imp of ts.preProcessFile(text, true, true).importedFiles) {
+        if (EDGE_INCOMPATIBLE.has(imp.fileName)) {
+          out.push({
+            file: rel,
+            rule: 'C15',
+            severity: 'warning',
+            what: `runtime is 'workers' but imports "${imp.fileName}", which is unavailable on edge Workers`,
+            fix: 'replace with Web Standards / Workers bindings or change runtime to node/bun',
+          })
+        }
+      }
+    }
+  }
+  const servicesFile = findProjectFile(root, 'src/services')
+  if (servicesFile !== undefined) {
+    const text = readFileSync(join(root, servicesFile), 'utf8')
+    if (/\bonShutdown\b/.test(text)) {
+      out.push({
+        file: servicesFile,
+        rule: 'C15',
+        severity: 'warning',
+        what: "runtime is 'workers' but defines `onShutdown`, which Workers isolates do not run",
+        fix: 'remove onShutdown or use Node/Bun runtime for stateful shutdown',
+      })
+    }
+  }
+  return out
 }
 
 // C3, C7, C8, C9 and C13: rules about what the handler does, from its AST.
@@ -128,7 +182,7 @@ function handlerRules(ts: typeof TS, { key, file, definition: d }: LoadedRoute):
     finding('C9', "is auth: 'public' but the handler reads c.user, which is always null there", "use auth: 'optional' (signed-in users get c.user) or 'user'")
   }
   const response = d['response']
-  if (response instanceof Schema && response.kind === 'empty' && !a.escapes && !a.reads.has('noContent')) {
+  if (isSchemaLike(response) && toDef(response, 'output').kind === 'empty' && !a.escapes && !a.reads.has('noContent')) {
     finding('C13', 'has response: t.empty() but the handler never calls c.noContent()', 'return c.noContent()')
   }
   return out
@@ -141,6 +195,9 @@ export function formatFindings(findings: readonly Finding[]): string {
     const at = f.file ?? 'app'
     groups.set(at, [...(groups.get(at) ?? []), f])
   }
-  return [...groups].map(([file, list]) => `✖ ${file}\n` + list.map((f) =>
-    `  ${f.key === undefined ? '' : f.key + ' '}${f.what}${f.rule === undefined ? '' : ` (${f.rule})`}\n    Fix: ${f.fix}`).join('\n')).join('\n\n')
+  return [...groups].map(([file, list]) => {
+    const icon = list.every((f) => f.severity === 'warning') ? '⚠' : '✖'
+    return `${icon} ${file}\n` + list.map((f) =>
+      `  ${f.key === undefined ? '' : f.key + ' '}${f.what}${f.rule === undefined ? '' : ` (${f.rule})`}\n    Fix: ${f.fix}`).join('\n')
+  }).join('\n\n')
 }

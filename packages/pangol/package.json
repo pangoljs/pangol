@@ -1,6 +1,6 @@
 {
   "name": "pangol",
-  "version": "0.1.0-beta.0",
+  "version": "0.3.0",
   "description": "The TypeScript backend framework you can let AI write. Vulnerabilities become build errors.",
   "license": "MIT",
   "type": "module",
@@ -13,7 +13,11 @@
     "./bun": { "types": "./dist/bun.d.ts", "default": "./dist/bun.js" },
     "./node": { "types": "./dist/node.d.ts", "default": "./dist/node.js" },
     "./express": { "types": "./dist/express.d.ts", "default": "./dist/express.js" },
+    "./workers": { "types": "./dist/workers.d.ts", "default": "./dist/workers.js" },
+    "./otel": { "types": "./dist/otel.d.ts", "default": "./dist/otel.js" },
+    "./mcp": { "types": "./dist/mcp.d.ts", "default": "./dist/mcp.js" },
     "./client": { "types": "./dist/client.d.ts", "default": "./dist/client.js" },
+    "./query": { "types": "./dist/query.d.ts", "default": "./dist/query.js" },
     "./register": { "types": "./dist/register.d.ts", "default": "./dist/register.js" }
   },
   "bin": { "pangol": "dist/cli/main.js" },
@@ -28,7 +32,7 @@
     "typeperf": "bun scripts/type-performance.mjs",
     "prepublishOnly": "npm run typecheck && npm run test && npm run build"
   },
-  "publishConfig": { "access": "public", "tag": "beta" },
+  "publishConfig": { "access": "public", "tag": "latest" },
   "peerDependencies": { "typescript": ">=5.0" },
   "peerDependenciesMeta": { "typescript": { "optional": true } },
   "devDependencies": {

@@ -1,0 +1,267 @@
+/// <reference types="node" />
+// `pangol migrate generate <name>` (SPEC sections 6, 13, 17, v0.3).
+// Compares exported `t.model()` definitions against the last migration snapshot, generates
+// reviewable up/down SQL files, marks destructive changes, and flags ambiguous column drop+add.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { SCHEMA_BRAND, type DbModelMeta } from '../schema.js'
+import { toDef, type SchemaDef } from '../runtime/def.js'
+
+export interface MigrateColumn {
+  readonly name: string
+  readonly field: string
+  readonly sqlType: string
+  readonly nullable: boolean
+  readonly primaryKey: boolean
+  readonly unique: boolean
+  readonly defaultSql?: string
+  readonly references?: { readonly table: string; readonly column: string }
+}
+
+export interface MigrateTable {
+  readonly table: string
+  readonly columns: readonly MigrateColumn[]
+}
+
+export interface MigrationSnapshot {
+  readonly version: 1
+  readonly tables: readonly MigrateTable[]
+}
+
+export interface AmbiguousRename {
+  readonly table: string
+  readonly dropped: readonly string[]
+  readonly added: readonly string[]
+}
+
+export interface GeneratedMigration {
+  readonly id: string
+  readonly name: string
+  readonly upFile: string
+  readonly downFile: string
+  readonly snapshotFile: string
+  readonly upSql: string
+  readonly downSql: string
+  readonly destructive: readonly string[]
+  readonly ambiguousRenames: readonly AmbiguousRename[]
+}
+
+const SNAKE = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
+
+function sqlTypeFor(def: SchemaDef): string {
+  switch (def.kind) {
+    case 'id':
+    case 'string':
+    case 'email':
+    case 'enum':
+      return 'TEXT'
+    case 'uuid':
+      return 'UUID'
+    case 'int':
+      return 'INTEGER'
+    case 'number':
+      return 'DOUBLE PRECISION'
+    case 'bool':
+      return 'BOOLEAN'
+    case 'money':
+      return `NUMERIC(19, ${def.scale})`
+    default:
+      return 'TEXT'
+  }
+}
+
+function isModelLike(value: unknown): value is { readonly kind: string; readonly meta?: DbModelMeta } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    (value as { [SCHEMA_BRAND]?: unknown })[SCHEMA_BRAND] === true &&
+    (value as { kind?: unknown }).kind === 'object' &&
+    'meta' in value
+  )
+}
+
+let importSeq = 0
+
+export async function loadProjectModels(root: string, modelsRel?: string): Promise<MigrateTable[]> {
+  const candidates = modelsRel !== undefined
+    ? [modelsRel]
+    : ['src/models.ts', 'src/models/index.ts', 'src/models.gen.ts']
+  const found = candidates.map((p) => join(root, p)).find((p) => existsSync(p))
+  if (found === undefined) {
+    throw new Error(`No models file found (tried ${candidates.join(', ')}); pass --models <file>`)
+  }
+  const mod = (await import(`${pathToFileURL(found).href}?t=${Date.now()}-${++importSeq}`)) as Record<string, unknown>
+  const tables: MigrateTable[] = []
+  for (const [exportName, val] of Object.entries(mod)) {
+    if (!isModelLike(val)) continue
+    const meta = val.meta
+    const table = meta?.table ?? SNAKE(exportName)
+    const def = toDef(val, 'input')
+    if (def.kind !== 'object') continue
+    const columns: MigrateColumn[] = def.fields.map(([field, fDef]) => {
+      const colMeta = meta?.columns?.[field]
+      const name = colMeta?.column ?? SNAKE(field)
+      return {
+        name,
+        field,
+        sqlType: sqlTypeFor(fDef),
+        nullable: fDef.optional,
+        primaryKey: colMeta?.primaryKey === true,
+        unique: colMeta?.unique === true,
+        ...(colMeta?.defaultSql !== undefined && { defaultSql: colMeta.defaultSql }),
+        ...(colMeta?.references !== undefined && { references: colMeta.references }),
+      }
+    })
+    tables.push({ table, columns })
+  }
+  if (tables.length === 0) throw new Error(`No t.model(...) exports found in ${found}`)
+  return tables.sort((a, b) => a.table.localeCompare(b.table))
+}
+
+const ident = (s: string) => `"${s.replace(/"/g, '""')}"`
+
+function renderColumnDef(col: MigrateColumn): string {
+  const parts = [ident(col.name), col.sqlType]
+  if (col.primaryKey) parts.push('PRIMARY KEY')
+  else if (!col.nullable) parts.push('NOT NULL')
+  if (col.unique && !col.primaryKey) parts.push('UNIQUE')
+  if (col.defaultSql !== undefined) parts.push(`DEFAULT ${col.defaultSql}`)
+  if (col.references !== undefined) parts.push(`REFERENCES ${ident(col.references.table)}(${ident(col.references.column)})`)
+  return parts.join(' ')
+}
+
+export function diffTablesToMigrationSql(
+  before: readonly MigrateTable[],
+  after: readonly MigrateTable[],
+): { upSql: string; downSql: string; destructive: string[]; ambiguousRenames: AmbiguousRename[] } {
+  const prevMap = new Map(before.map((t) => [t.table, t]))
+  const nextMap = new Map(after.map((t) => [t.table, t]))
+  const upLines: string[] = ['-- Generated by `pangol migrate generate`. Review before applying.']
+  const downLines: string[] = ['-- Rollback migration generated by `pangol migrate generate`. Review before applying.']
+  const destructive: string[] = []
+  const ambiguousRenames: AmbiguousRename[] = []
+
+  // New tables
+  for (const tbl of after) {
+    if (prevMap.has(tbl.table)) continue
+    const cols = tbl.columns.map((c) => `  ${renderColumnDef(c)}`).join(',\n')
+    upLines.push(`CREATE TABLE ${ident(tbl.table)} (\n${cols}\n);`)
+    downLines.push(`DROP TABLE IF EXISTS ${ident(tbl.table)};`)
+  }
+
+  // Dropped tables (destructive)
+  for (const prev of before) {
+    if (nextMap.has(prev.table)) continue
+    destructive.push(`DROP TABLE ${prev.table}`)
+    upLines.push(`-- WARNING: DESTRUCTIVE change: dropping table ${prev.table}`)
+    upLines.push(`DROP TABLE ${ident(prev.table)};`)
+    const cols = prev.columns.map((c) => `  ${renderColumnDef(c)}`).join(',\n')
+    downLines.push(`CREATE TABLE ${ident(prev.table)} (\n${cols}\n);`)
+  }
+
+  // Changed tables
+  for (const tbl of after) {
+    const prev = prevMap.get(tbl.table)
+    if (prev === undefined) continue
+    const prevCols = new Map(prev.columns.map((c) => [c.name, c]))
+    const nextCols = new Map(tbl.columns.map((c) => [c.name, c]))
+    const added = tbl.columns.filter((c) => !prevCols.has(c.name))
+    const dropped = prev.columns.filter((c) => !nextCols.has(c.name))
+
+    if (dropped.length > 0 && added.length > 0) {
+      ambiguousRenames.push({
+        table: tbl.table,
+        dropped: dropped.map((c) => c.name),
+        added: added.map((c) => c.name),
+      })
+      upLines.push(
+        `-- REVIEW REQUIRED: ambiguous change on ${tbl.table} — dropped [${dropped.map((c) => c.name).join(', ')}] and added [${added.map((c) => c.name).join(', ')}].`,
+        `-- If this was a rename, replace ADD/DROP below with: ALTER TABLE ${ident(tbl.table)} RENAME COLUMN ${ident(dropped[0]!.name)} TO ${ident(added[0]!.name)};`,
+      )
+    }
+
+    for (const col of added) {
+      upLines.push(`ALTER TABLE ${ident(tbl.table)} ADD COLUMN ${renderColumnDef(col)};`)
+      downLines.push(`ALTER TABLE ${ident(tbl.table)} DROP COLUMN ${ident(col.name)};`)
+    }
+
+    for (const col of dropped) {
+      destructive.push(`DROP COLUMN ${tbl.table}.${col.name}`)
+      upLines.push(`-- WARNING: DESTRUCTIVE change: dropping column ${tbl.table}.${col.name}`)
+      upLines.push(`ALTER TABLE ${ident(tbl.table)} DROP COLUMN ${ident(col.name)};`)
+      downLines.push(`ALTER TABLE ${ident(tbl.table)} ADD COLUMN ${renderColumnDef(col)};`)
+    }
+
+    for (const col of tbl.columns) {
+      const oldCol = prevCols.get(col.name)
+      if (oldCol === undefined) continue
+      if (oldCol.sqlType !== col.sqlType) {
+        destructive.push(`ALTER COLUMN TYPE ${tbl.table}.${col.name} (${oldCol.sqlType} -> ${col.sqlType})`)
+        upLines.push(`-- WARNING: DESTRUCTIVE / type cast on ${tbl.table}.${col.name}: ${oldCol.sqlType} -> ${col.sqlType}`)
+        upLines.push(`ALTER TABLE ${ident(tbl.table)} ALTER COLUMN ${ident(col.name)} TYPE ${col.sqlType};`)
+        downLines.push(`ALTER TABLE ${ident(tbl.table)} ALTER COLUMN ${ident(col.name)} TYPE ${oldCol.sqlType};`)
+      }
+      if (oldCol.nullable !== col.nullable) {
+        if (!col.nullable) destructive.push(`SET NOT NULL ${tbl.table}.${col.name}`)
+        upLines.push(
+          ...(!col.nullable ? [`-- WARNING: DESTRUCTIVE / tightening constraint on ${tbl.table}.${col.name}`] : []),
+          `ALTER TABLE ${ident(tbl.table)} ALTER COLUMN ${ident(col.name)} ${col.nullable ? 'DROP' : 'SET'} NOT NULL;`,
+        )
+        downLines.push(
+          `ALTER TABLE ${ident(tbl.table)} ALTER COLUMN ${ident(col.name)} ${oldCol.nullable ? 'DROP' : 'SET'} NOT NULL;`,
+        )
+      }
+    }
+  }
+
+  return {
+    upSql: upLines.join('\n') + '\n',
+    downSql: downLines.join('\n') + '\n',
+    destructive,
+    ambiguousRenames,
+  }
+}
+
+export async function generateMigration(options: {
+  readonly root: string
+  readonly name: string
+  readonly models?: string
+  readonly outDir?: string
+  readonly id?: string
+}): Promise<GeneratedMigration | null> {
+  const safeName = options.name.trim().replace(/[^A-Za-z0-9_-]+/g, '_')
+  if (safeName === '') throw new Error('migrate generate requires a non-empty migration name')
+  const outDir = join(options.root, options.outDir ?? 'migrations')
+  const snapshotFile = join(outDir, 'snapshot.json')
+  const prevTables: readonly MigrateTable[] = existsSync(snapshotFile)
+    ? ((JSON.parse(readFileSync(snapshotFile, 'utf8')) as MigrationSnapshot).tables ?? [])
+    : []
+  const nextTables = await loadProjectModels(options.root, options.models)
+  const diffed = diffTablesToMigrationSql(prevTables, nextTables)
+  const hasSql =
+    diffed.upSql.split('\n').some((l) => l.trim() !== '' && !l.startsWith('--'))
+  if (!hasSql) return null
+
+  const now = new Date()
+  const stamp = options.id ?? now.toISOString().replace(/[-:TZ.]/g, '').slice(0, 14)
+  const upFile = join(outDir, `${stamp}_${safeName}.up.sql`)
+  const downFile = join(outDir, `${stamp}_${safeName}.down.sql`)
+
+  mkdirSync(outDir, { recursive: true })
+  writeFileSync(upFile, diffed.upSql)
+  writeFileSync(downFile, diffed.downSql)
+  writeFileSync(snapshotFile, JSON.stringify({ version: 1, tables: nextTables } satisfies MigrationSnapshot, null, 2) + '\n')
+
+  return {
+    id: stamp,
+    name: safeName,
+    upFile,
+    downFile,
+    snapshotFile,
+    upSql: diffed.upSql,
+    downSql: diffed.downSql,
+    destructive: diffed.destructive,
+    ambiguousRenames: diffed.ambiguousRenames,
+  }
+}

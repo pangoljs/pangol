@@ -14,7 +14,7 @@
     "test": "npm run build && __TEST_COMMAND__"
   },
   "dependencies": {
-    "pangol": "0.1.0-beta.0"
+    "pangol": "0.3.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",

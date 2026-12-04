@@ -1,6 +1,8 @@
 /// <reference types="node" />
 // Shared node:http helpers for pangol/node and pangol/express.
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { Readable } from 'node:stream'
+import type { ReadableStream as WebReadableStream } from 'node:stream/web'
 import { Reject } from '../core/strict.js'
 import { headersOf, Out, type Incoming } from './app.js'
 
@@ -29,6 +31,14 @@ export function nodeHeader(req: IncomingMessage, name: string): string | null {
 export function sendOut(req: IncomingMessage, res: ServerResponse, out: Out): void {
   if (res.headersSent || res.destroyed) return
   const unread = !req.complete && (req.headers['transfer-encoding'] !== undefined || (req.headers['content-length'] ?? '0') !== '0')
+  if (out.stream !== undefined) {
+    res.writeHead(out.status, {
+      ...headersOf(out),
+      ...(unread && { connection: 'close' }),
+    })
+    Readable.fromWeb(out.stream as unknown as WebReadableStream).pipe(res)
+    return
+  }
   const body = out.body
   res.writeHead(out.status, {
     ...headersOf(out),

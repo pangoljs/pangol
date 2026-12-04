@@ -4,7 +4,7 @@
 //  3. Linear time and hard limits on every input dimension.
 // Web standards only (URL, TextDecoder, Uint8Array), so every adapter can share this file.
 
-export type RejectStatus = 400 | 413
+export type RejectStatus = 400 | 413 | 415
 
 export class Reject extends Error {
   constructor(readonly status: RejectStatus, readonly code: string) {

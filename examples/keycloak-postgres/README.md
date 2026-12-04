@@ -134,7 +134,7 @@ CI ของ repo รัน `pangol check` ผ่าน build ของตัว
 คัดลอกโฟลเดอร์นี้โดยไม่รวม `.env`, `.local`, `node_modules` และ `.pangol` จากนั้นในโฟลเดอร์ใหม่:
 
 ```sh
-npm pkg set name=my-backend 'dependencies.pangol=0.1.0-beta.0'
+npm pkg set name=my-backend 'dependencies.pangol=0.3.0'
 npm install
 cp .env.example .env
 ```
