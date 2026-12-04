@@ -4,17 +4,20 @@
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import type TS from 'typescript'
-import type { Manifest } from './manifest.js'
+import type { Runtime } from '../config.js'
 import { canImportTypeScript, enableTypeScriptImports } from './load.js'
+import type { Manifest } from './manifest.js'
 
 const USAGE = `Usage: pangol <command> [options]
 
 Commands:
   check [--manifest <file>]   check every route in src/routes (SPEC section 9); write the manifest
   routes                      check, then list each route with its auth and owner
-  build                       check, then write .pangol/routes.ts for createApp({ routes })
+  build [--runtime <r>]       check, then write .pangol/routes.ts, api.d.ts and server.ts
+  dev [port]                  check, build and watch src/ for changes
+  serve [port]                check, build and run the compiled server
   openapi                     check, then print an OpenAPI 3.1 document of every route (SPEC section 11)
   diff <base> [<head>]        security changes between two manifests (SPEC section 10):
                                 diff base.json head.json   two manifest files
@@ -25,6 +28,7 @@ Options:
   --root <dir>                project folder (default: current folder)
   --routes <dir>              routes folder, relative to the root (default: src/routes)
   --auth <file>               auth module, relative to the root (default: src/auth.ts if it exists)
+  --runtime node|bun|fetch    target runtime for build/dev/serve
   --format text|markdown      diff output (default: text)
   --json <file>               also write the diff as JSON
   --fail-on high|medium       exit 1 when the diff has changes at this level or above
@@ -38,6 +42,7 @@ interface Args {
   positional: string[]
   routes?: string
   auth?: string
+  runtime?: Runtime
   manifest?: string
   format: 'text' | 'markdown'
   json?: string
@@ -47,7 +52,9 @@ interface Args {
 const FLAGS: Readonly<Record<string, readonly string[]>> = {
   check: ['--root', '--routes', '--auth', '--manifest'],
   routes: ['--root', '--routes', '--auth'],
-  build: ['--root', '--routes', '--auth'],
+  build: ['--root', '--routes', '--auth', '--runtime'],
+  dev: ['--root', '--routes', '--auth', '--runtime'],
+  serve: ['--root', '--routes', '--auth', '--runtime'],
   openapi: ['--root', '--routes', '--auth'],
   diff: ['--root', '--routes', '--auth', '--format', '--json', '--fail-on'],
 }
@@ -70,7 +77,10 @@ function parseArgs(argv: readonly string[]): Args | 'help' | 'version' {
     else if (flag === '--auth') args.auth = value
     else if (flag === '--manifest') args.manifest = value
     else if (flag === '--json') args.json = value
-    else if (flag === '--format') {
+    else if (flag === '--runtime') {
+      if (value !== 'node' && value !== 'bun' && value !== 'fetch') throw new UsageError('--runtime is node, bun or fetch')
+      args.runtime = value
+    } else if (flag === '--format') {
       if (value !== 'text' && value !== 'markdown') throw new UsageError('--format is text or markdown')
       args.format = value
     } else {
@@ -78,9 +88,23 @@ function parseArgs(argv: readonly string[]): Args | 'help' | 'version' {
       args.failOn = value
     }
   }
-  const expected = command === 'diff' ? [1, 2] : [0]
-  if (!expected.includes(args.positional.length)) throw new UsageError(command === 'diff' ? 'diff needs a base: a manifest file, a git revision, or base..head' : `${command} takes no arguments, got "${args.positional[0]}"`)
+  const expected = command === 'diff' ? [1, 2] : (command === 'dev' || command === 'serve') ? [0, 1] : [0]
+  if (!expected.includes(args.positional.length)) {
+    throw new UsageError(
+      command === 'diff' ? 'diff needs a base: a manifest file, a git revision, or base..head'
+        : (command === 'dev' || command === 'serve') ? `${command} takes at most one [port] argument`
+          : `${command} takes no arguments, got "${args.positional[0]}"`,
+    )
+  }
   return args
+}
+
+function parsePort(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined
+  if (!/^[0-9]{1,5}$/.test(raw)) throw new UsageError(`invalid port "${raw}"`)
+  const n = Number(raw)
+  if (n > 65535) throw new UsageError(`invalid port "${raw}"`)
+  return n
 }
 
 /** TypeScript from the project first (it is a peer dependency), else wherever pangol can find it. */
@@ -113,7 +137,11 @@ function table(rows: readonly (readonly string[])[]): string {
 
 export async function main(argv: readonly string[], out = (s: string) => console.log(s), err = (s: string) => console.error(s)): Promise<number> {
   let args: ReturnType<typeof parseArgs>
-  try { args = parseArgs(argv) } catch (e) {
+  let port: number | undefined
+  try {
+    args = parseArgs(argv)
+    if (typeof args === 'object' && (args.command === 'dev' || args.command === 'serve')) port = parsePort(args.positional[0])
+  } catch (e) {
     if (!(e instanceof UsageError)) throw e
     err(`pangol: ${e.message}\n\n${USAGE}`)
     return 2
@@ -175,10 +203,43 @@ export async function main(argv: readonly string[], out = (s: string) => console
     out(JSON.stringify(openApi(result, ts, projectInfo(args.root)), null, 2))
   } else if (args.command === 'routes') {
     out(table([['ROUTE', 'AUTH', 'OWNER', 'FILE'], ...result.routes.map((r) => [r.key, authLabel(r.definition['auth']), ownerLabel(r.definition['owner']), r.file])]))
-  } else if (args.command === 'build') {
-    const { importExtension, writeRoutes } = await import('./build.js')
-    const file = writeRoutes(args.root, result, importExtension(ts, args.root))
-    out(`✓ ${result.routes.length} route(s) checked; wrote ${file}`)
+  } else if (args.command === 'build' || args.command === 'dev' || args.command === 'serve') {
+    const { findProjectFile, importExtension, loadProjectConfig, writeApiTypes, writeRoutes, writeServer } = await import('./build.js')
+    const { file: configFile, config } = await loadProjectConfig(args.root)
+    const runtime: Runtime = args.runtime ?? config.runtime ?? ('Bun' in globalThis ? 'bun' : 'node')
+    const extension = importExtension(ts, args.root)
+    const servicesFile = findProjectFile(args.root, 'src/services')
+    const file = writeRoutes(args.root, result, extension)
+    const apiTypes = writeApiTypes(args.root, result)
+    const serverFile = writeServer(args.root, {
+      extension,
+      runtime,
+      ...(result.authFile !== undefined && { authFile: result.authFile }),
+      ...(servicesFile !== undefined && { servicesFile }),
+      ...(configFile !== undefined && { configFile }),
+    })
+    if (args.command === 'build') {
+      out(`✓ ${result.routes.length} route(s) checked; wrote ${file}, ${apiTypes} and ${serverFile}`)
+    } else {
+      if (runtime === 'fetch') {
+        err(`pangol ${args.command}: runtime 'fetch' has no standalone server; mount app.fetch in your host`)
+        return 2
+      }
+      const { runDev, runServe } = await import('./runner.js')
+      const cliEntry = fileURLToPath(import.meta.url)
+      const runOpts = {
+        root: args.root,
+        runtime,
+        ...(port !== undefined && { port }),
+        ...(args.routes !== undefined && { routes: args.routes }),
+        ...(args.auth !== undefined && { auth: args.auth }),
+        cliEntry,
+        hasConfig: configFile !== undefined,
+        out,
+        err,
+      }
+      return args.command === 'serve' ? await runServe(runOpts) : await runDev(runOpts)
+    }
   } else {
     out(`✓ ${result.routes.length} route(s) checked, no problems.`)
   }

@@ -1,6 +1,6 @@
 // Input validators: params, query and body. Each schema compiles once into closures that build a
 // NEW value holding declared fields only, so undeclared input (mass assignment) never reaches a handler.
-import { safeSegment } from '../core/strict.js'
+import { Reject, safeSegment, type FilePart } from '../core/strict.js'
 import { toDef, type SchemaDef } from './def.js'
 import { toDecimal, toMinor } from '../money.js'
 
@@ -17,7 +17,8 @@ const fail = (field: string, message: string): never => { throw new ValidationEr
 // URL values are strings. Only canonical spellings convert: "01", "+1", "1e3", "-0" are refused.
 const INT = /^(?:0|-?[1-9][0-9]*)$/
 const NUMBER = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/
-const SCALAR = new Set(['string', 'id', 'uuid', 'email', 'money', 'int', 'number', 'bool', 'enum'])
+const isFilePart = (v: unknown): v is FilePart =>
+  typeof v === 'object' && v !== null && typeof (v as FilePart).filename === 'string' && typeof (v as FilePart).type === 'string' && (v as FilePart).data instanceof Uint8Array
 // The WHATWG HTML rule for <input type="email">; the length is checked first (labels are at most 63).
 export const EMAIL = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/
 // Lowercase only: one spelling per id, so "A..." and "a..." can never be two different keys.
@@ -113,15 +114,63 @@ function compile(def: SchemaDef, field: string, coerce: boolean): Check {
         return out
       }
     }
+    case 'file': {
+      const { maxSize } = def
+      return (v) => {
+        if (!isFilePart(v)) fail(field, 'must be a file')
+        const file = v as FilePart
+        if (maxSize !== undefined && file.data.byteLength > maxSize) throw new Reject(413, 'file_too_large')
+        return file
+      }
+    }
+    case 'multipart': {
+      const fields = def.fields.map(([name, d]) => ({ name, def: d, check: compile(d, `${field}.${name}`, true), path: `${field}.${name}` }))
+      return (v) => {
+        if (!(v instanceof Map)) return fail(field, 'must be multipart/form-data')
+        const map = v as Map<string, unknown[]>
+        const out: Record<string, unknown> = {}
+        for (const f of fields) {
+          const list = map.get(f.name)
+          if (list === undefined || list.length === 0) {
+            if (f.def.hasDefault) out[f.name] = f.def.default
+            else if (!f.def.optional) fail(f.path, 'is required')
+          } else if (f.def.kind === 'array') {
+            out[f.name] = f.check(list)
+          } else {
+            if (list.length > 1) fail(f.path, 'is repeated')
+            out[f.name] = f.check(list[0])
+          }
+        }
+        return out
+      }
+    }
     case 'empty':
       throw new TypeError(`${field}: t.empty() describes a response, not an input`)
   }
 }
 
+const SCALAR = new Set(['string', 'id', 'uuid', 'email', 'money', 'int', 'number', 'bool', 'enum'])
+const MULTIPART_FIELD = new Set([...SCALAR, 'file'])
+
+function rejectMultipartInJson(def: SchemaDef, path: string): void {
+  if (def.kind === 'file' || def.kind === 'multipart') throw new TypeError(`${path}: t.${def.kind}() can only be used inside t.multipart() for body`)
+  if (def.kind === 'array') rejectMultipartInJson(def.item, `${path}[]`)
+  else if (def.kind === 'object') for (const [name, f] of def.fields) rejectMultipartInJson(f, `${path}.${name}`)
+}
+
 /** Compile the schema of one input source. Throws a TypeError for a schema that source cannot carry. */
 export function compileValidator(schema: unknown, source: Source): (value: unknown) => unknown {
   const def = toDef(schema)
-  if (def.kind !== 'object') throw new TypeError(`${source} must be t.object({...})`)
+  if (def.kind === 'multipart') {
+    if (source !== 'body') throw new TypeError(`${source} cannot be t.multipart(); use t.object({...})`)
+    for (const [name, field] of def.fields) {
+      const ok = MULTIPART_FIELD.has(field.kind) || (field.kind === 'array' && MULTIPART_FIELD.has(field.item.kind))
+      if (!ok) throw new TypeError(`${source}.${name}: a multipart field must be a scalar, t.file(), or an array of them`)
+    }
+    return compile(def, source, true)
+  }
+  if (def.kind !== 'object') throw new TypeError(`${source} must be t.object({...})${source === 'body' ? ' or t.multipart({...})' : ''}`)
+  rejectMultipartInJson(def, source)
   const coerce = source !== 'body'
   if (coerce) {
     for (const [name, field] of def.fields) {

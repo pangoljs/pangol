@@ -29,9 +29,12 @@
 | 2026-10-19 | OpenAPI: 201 is read from the handler's AST (`c.created`), no `status` option on `route()`; input schemas leave `additionalProperties` open (undeclared input is dropped, not refused); what JSON Schema cannot express goes into `x-pangol-*` extensions | Keeps `route()` unchanged and the document truthful: a client reading it must not believe the server refuses what it accepts, or accepts what it refuses |
 
 | 2026-10-19 | Defer pangol + HTMX / HTML responses to the final future-work section of SPEC; prioritize backend readiness first | User requested recording the direction now, without implementing a frontend layer or choosing its API |
+| 2026-12-04 | `t.money` in `pangol/client` (`.pangol/api.d.ts`) stays a decimal `string` on the wire | Matches JSON wire format and avoids forcing frontend callers to use `bigint` |
+| 2026-12-04 | `t.file` in v0.1 supports `maxSize` only; MIME `types` checking via magic bytes stays in v0.2 | Avoids false security from client-forgeable part `Content-Type` headers |
+| 2026-12-04 | `pangol dev` / `pangol serve` support both `pangol.config.ts` (generated `.pangol/server.ts`) and custom `src/server.ts` | Works out of the box for new projects while preserving custom app entries |
+| 2026-12-04 | `trustProxy` defaults to `false`; trusted hops resolve `X-Forwarded-For` right-to-left | Prevents rate-limit bypass via client-spoofed `X-Forwarded-For` headers |
+| 2026-12-04 | Owner check failures remain `404` always; idempotency deferred to v0.2; core stays pure TypeScript without Go | Preserves non-existence guarantees, zero-dependency edge portability, and avoids FFI/IPC boundary overhead |
 
 ## Open
 
-- Idempotency: core (`idempotent: true` on `route()`) or plugin? Where are keys stored, and for how long?
-- Allow switching owner failure to 403 per route?
 - Domain (pangol.dev?) and trademark check.

@@ -1,6 +1,6 @@
 # Security policy
 
-pangol is in alpha (0.1.0-alpha). Security fixes go into the latest alpha release; there is no
+pangol is in beta (0.1.0-beta). Security fixes go into the latest beta release; there is no
 long-term support before 0.1.0. Please report security problems privately.
 
 ## Reporting

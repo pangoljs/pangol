@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 
@@ -14,7 +14,19 @@ const framework = join(pkg, '../pangol')
 // test from prepublishOnly) must not reach the npm commands below: `npm pack` would write nothing.
 const childEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^npm_config_/i.test(key)))
 delete childEnv.NODE_TEST_CONTEXT
-const command = (file, args, cwd, env = childEnv) => execFileSync(file, args, { cwd, env, encoding: 'utf8', timeout: 90_000, stdio: ['ignore', 'pipe', 'pipe'] })
+const nodeExe = process.platform === 'win32'
+  ? (process.execPath.toLowerCase().endsWith('node.exe') ? process.execPath : execFileSync('where.exe', ['node'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0])
+  : process.execPath
+const npmCli = [
+  nodeExe !== undefined ? join(dirname(nodeExe), 'node_modules/npm/bin/npm-cli.js') : undefined,
+  process.env['npm_execpath'],
+].find((p) => p !== undefined && p.endsWith('npm-cli.js') && existsSync(p))
+const command = (file, args, cwd, env = childEnv) => {
+  if (file === 'npm' && process.platform === 'win32' && npmCli !== undefined && nodeExe !== undefined) {
+    return execFileSync(nodeExe, [npmCli, ...args], { cwd, env, encoding: 'utf8', timeout: 90_000, stdio: ['ignore', 'pipe', 'pipe'] })
+  }
+  return execFileSync(file, args, { cwd, env, encoding: 'utf8', timeout: 90_000, stdio: ['ignore', 'pipe', 'pipe'] })
+}
 
 test('packed initializer creates projects that check, test, build and serve on Node and Bun', { timeout: 180_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), 'create-pangol-packed-'))
@@ -37,7 +49,12 @@ test('packed initializer creates projects that check, test, build and serve on N
     symlinkSync(join(framework, 'node_modules/typescript'), join(modules, 'typescript'), 'dir')
     mkdirSync(join(modules, '@types'), { recursive: true })
     symlinkSync(join(framework, 'node_modules/@types/node'), join(modules, '@types/node'), 'dir')
-    symlinkSync(join(framework, 'node_modules/typescript/bin/tsc'), join(modules, '.bin/tsc'))
+    if (process.platform === 'win32') {
+      mkdirSync(join(modules, '.bin'), { recursive: true })
+      writeFileSync(join(modules, '.bin/tsc.cmd'), `@echo off\r\n"${process.execPath}" "${join(framework, 'node_modules/typescript/bin/tsc')}" %*\r\n`)
+    } else {
+      symlinkSync(join(framework, 'node_modules/typescript/bin/tsc'), join(modules, '.bin/tsc'))
+    }
     const expectRegression = (project, title) => {
       let failure
       // Exercise Bun's colored reporter too: it uses ✗ instead of the plain (fail) label.
@@ -45,7 +62,7 @@ test('packed initializer creates projects that check, test, build and serve on N
       assert.ok(failure, `mutation must fail: ${title}`)
       assert.equal(failure.status, 1)
       const output = stripVTControlCharacters(`${failure.stdout}\n${failure.stderr}`)
-      assert.ok(output.split('\n').some(line => /^(?:not ok \d+ - |\(fail\) |✗ )/.test(line) && line.includes(title)), output)
+      assert.ok(output.split('\n').some(line => /^(?:not ok \d+ - |\(fail\) |✗ |✖ )/.test(line.trimStart()) && line.includes(title)), output)
     }
     const coreVersion = JSON.parse(readFileSync(join(framework, 'package.json'), 'utf8')).version
     for (const runtime of ['node', 'bun']) {

@@ -68,6 +68,8 @@ function compile(def: SchemaDef, path: string): Write {
     }
     case 'empty':
       return () => fail(path, 't.empty() responses are sent with c.noContent()')
+    case 'file': case 'multipart':
+      throw new TypeError(`${path}: t.${def.kind}() describes a request body, not a response`)
   }
 }
 

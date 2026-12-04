@@ -42,7 +42,7 @@ export interface Manifest {
   readonly routes: Readonly<Record<string, RouteManifest>>
 }
 
-const hash = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16)
+const hash = (text: string) => createHash('sha256').update(text.replaceAll('\r\n', '\n')).digest('hex').slice(0, 16)
 const code = (fn: unknown): Code => {
   const source = typeof fn === 'function' ? Function.prototype.toString.call(fn) : String(fn)
   return { source, hash: hash(source) }
@@ -53,7 +53,7 @@ export function fieldPaths(schema: unknown): Record<string, string> {
   const out: Record<string, string> = {}
   if (schema === undefined) return out
   const walk = (def: SchemaDef, path: string) => {
-    if (def.kind === 'object') {
+    if (def.kind === 'object' || def.kind === 'multipart') {
       for (const [name, field] of def.fields) {
         const at = path === '' ? name : `${path}.${name}`
         out[at] = field.kind + (field.optional || field.hasDefault ? '?' : '')

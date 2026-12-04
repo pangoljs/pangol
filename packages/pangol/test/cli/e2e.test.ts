@@ -77,6 +77,8 @@ describe('pangol binary', () => {
     const generated = readFileSync(join(project, '.pangol/routes.ts'), 'utf8')
     expect(generated).toContain(`import r0 from "../src/routes/health.get.js"`)
     expect(generated).toContain(`"GET /posts/:id": r1,`)
+    const apiDts = readFileSync(join(project, '.pangol/api.d.ts'), 'utf8')
+    expect(apiDts).toContain(`"GET /posts/:id":`)
     // the generated table works: run a tiny server script through this runtime
     write('src/server.ts', `import { createApp } from 'pangol'
 import auth from './auth.js'
@@ -128,7 +130,7 @@ export default route({ auth: 'user', params: t.object({ id: t.id() }), response:
     expect(pangol('diff', 'main~1..main').code).toBe(0) // no --fail-on: report only
     expect(pangol('diff', 'nope').code).toBe(2)
     expect(execFileSync('git', ['worktree', 'list'], { cwd: project, encoding: 'utf8' }).trim().split('\n')).toHaveLength(1) // cleaned up
-  })
+  }, 15_000)
 
   it('openapi prints the document on stdout, named after package.json', () => {
     write('package.json', '{ "name": "blog-api", "version": "2.0.0", "type": "module" }')

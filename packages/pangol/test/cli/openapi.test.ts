@@ -7,6 +7,7 @@ import { jsonSchema, openApi } from '../../src/cli/openapi.js'
 import { defineAuth, route, t } from '../../src/index.js'
 import { compileValidator } from '../../src/runtime/validate.js'
 import { validates } from '../helpers/jsonschema.js'
+import { validateOpenApi31 } from '../helpers/openapi31.js'
 
 const root = fileURLToPath(new URL('./fixtures/good', import.meta.url))
 const input = (s: Parameters<typeof jsonSchema>[0]) => jsonSchema(s, 'input')
@@ -116,6 +117,10 @@ describe('the OpenAPI document', async () => {
     expect(doc.paths['/health'].get.security).toEqual([])
     expect(doc.paths['/posts'].get.security).toEqual([{ bearer: [] }])
     expect(doc.paths['/posts/{id}/publish'].post).toMatchObject({ security: [{ bearer: [] }], 'x-pangol-permission': 'admin' })
+  })
+
+  it('passes OpenAPI 3.1.0 structural validation', () => {
+    expect(() => validateOpenApi31(doc)).not.toThrow()
   })
 
   it('parameters, body and responses', () => {

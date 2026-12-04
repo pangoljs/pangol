@@ -9,12 +9,10 @@ npm run dev
 ```
 
 Visit http://127.0.0.1:3000/health. `npm run check` checks all routes;
-`npm run build` generates `.pangol/routes.ts` and typechecks the project.
+`npm run build` generates `.pangol/routes.ts`, `.pangol/api.d.ts`, and `.pangol/server.ts` and typechecks the project.
 `npm start` runs the server after a build.
 
-The runtime watcher restarts on changes to imported files. After adding or removing route files,
-restart `npm run dev` to regenerate the route table. This starter uses a server entry point
-until the framework's `pangol dev/serve` commands are available.
+You can also run `npx pangol dev` (reloads routes and keeps the previous server alive if a check fails) or `npx pangol serve`.
 
 `src/auth.ts` rejects every credential until you connect a real session provider.
 The posts example uses in-memory sample data; tests supply their own auth resolver.
