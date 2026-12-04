@@ -1,10 +1,13 @@
 import { checkScale, toMinor } from './money.js'
 
+export const SCHEMA_BRAND = Symbol.for('pangol.schema')
+
 /**
  * Declarative schema metadata. Validation/serialization belongs to the compiler.
  * `P` is true when the schema is or contains a `.private()` field, which a response may never hold.
  */
 export class Schema<T, P extends boolean = false> {
+  readonly [SCHEMA_BRAND] = true
   declare readonly output: T
   declare readonly isPrivate: P
 
@@ -117,8 +120,36 @@ interface StringOptions extends Bounds { pattern?: RegExp | undefined }
 type NumberOptions = Bounds
 type ArrayOptions = Bounds
 interface EmailOptions { max?: number | undefined }
-export interface FileOptions { readonly maxSize?: number | undefined }
+export interface FileOptions {
+  readonly maxSize?: number | undefined
+  /** Allowed MIME types checked via magic bytes (or explicit SVG/text opt-in). */
+  readonly types?: readonly string[] | undefined
+}
 export interface FileValue { readonly filename: string; readonly type: string; readonly data: Uint8Array }
+export interface PaginationOptions {
+  readonly defaultLimit?: number | undefined
+  readonly maxLimit?: number | undefined
+  readonly maxPage?: number | undefined
+}
+export interface DbColumnMeta {
+  readonly column?: string | undefined
+  readonly primaryKey?: boolean | undefined
+  readonly references?: { readonly table: string; readonly column: string } | undefined
+  readonly index?: boolean | undefined
+  readonly unique?: boolean | undefined
+  readonly defaultSql?: string | undefined
+}
+export interface DbModelMeta {
+  readonly table?: string | undefined
+  readonly columns?: Readonly<Record<string, DbColumnMeta>> | undefined
+}
+export interface SseEvent<T> {
+  readonly event?: string | undefined
+  readonly id?: string | undefined
+  readonly data: T
+}
+
+const MIME_TYPE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i
 
 export const t = Object.freeze({
   string: (options: StringOptions = {}): Schema<string> => new Schema('string', {
@@ -150,16 +181,40 @@ export const t = Object.freeze({
     if (Object.hasOwn(properties, '__proto__')) throw new TypeError('t.multipart: a field cannot be named "__proto__"')
     return new Schema('multipart', { properties: Object.freeze({ ...properties }) })
   },
-  /** An uploaded file part inside `t.multipart(...)`. MIME magic-byte checks belong to v0.2. */
+  /** An uploaded file part inside `t.multipart(...)` with optional `maxSize` and magic-byte `types`. */
   file: (options: FileOptions = {}): Schema<FileValue> => {
-    const { maxSize } = options
+    const { maxSize, types } = options
     if (maxSize !== undefined && !isLength(maxSize)) {
       throw new TypeError(`t.file: maxSize must be ${LENGTH}, got ${String(maxSize)}`)
     }
-    return new Schema('file', maxSize === undefined ? {} : { maxSize })
+    if (types !== undefined) {
+      if (!Array.isArray(types) || types.length === 0 || !types.every((m) => typeof m === 'string' && MIME_TYPE.test(m))) {
+        throw new TypeError('t.file: types must be a non-empty array of explicit MIME types such as ["image/png"]')
+      }
+    }
+    return new Schema('file', {
+      ...(maxSize !== undefined && { maxSize }),
+      ...(types !== undefined && { types: Object.freeze(types.map((m) => m.toLowerCase())) }),
+    })
+  },
+  /** Standard paginated query parameters (`page` >= 1, `limit` bounded). */
+  pagination: (options: PaginationOptions = {}): Schema<{ readonly page: number; readonly limit: number }> => {
+    const defaultLimit = options.defaultLimit ?? 20
+    const maxLimit = options.maxLimit ?? 100
+    const maxPage = options.maxPage ?? 10_000
+    if (!isLength(defaultLimit) || defaultLimit < 1) throw new TypeError('t.pagination: defaultLimit must be a positive integer')
+    if (!isLength(maxLimit) || maxLimit < defaultLimit) throw new TypeError('t.pagination: maxLimit must be >= defaultLimit')
+    if (!isLength(maxPage) || maxPage < 1) throw new TypeError('t.pagination: maxPage must be a positive integer')
+    return t.object({
+      page: t.int({ min: 1, max: maxPage }).default(1),
+      limit: t.int({ min: 1, max: maxLimit }).default(defaultLimit),
+    })
   },
   /** An entity declared once; routes take the parts they need with pick, omit, partial and public. */
-  model: <const S extends Shape>(properties: S): Model<S> => new Model(properties),
+  model: <const S extends Shape>(properties: S, meta?: DbModelMeta): Model<S> => new Model(properties, meta),
+  /** Streaming / SSE response schema (each emitted chunk is validated and filtered by `item`). */
+  stream: <S extends AnySchema>(item: S): Schema<AsyncIterable<Infer<S>>, S['isPrivate']> =>
+    new Schema('stream', { item }),
   empty: (): Schema<undefined> => new Schema('empty'),
 })
 
@@ -176,10 +231,14 @@ type Public<S extends Shape> = { readonly [K in keyof S as S[K]['isPrivate'] ext
 
 /** An object schema with helpers to derive other object schemas. It validates and serializes as t.object. */
 export class Model<S extends Shape> extends Schema<ObjectOutput<S>, PrivateIn<S>> {
-  constructor(properties: S) {
+  constructor(properties: S, meta?: DbModelMeta) {
     // `out[name] = value` on a plain object would set its prototype instead of a field
     if (Object.hasOwn(properties, '__proto__')) throw new TypeError('t.model: a field cannot be named "__proto__"')
-    super('object', { properties: Object.freeze({ ...properties }), additionalProperties: false })
+    super('object', { properties: Object.freeze({ ...properties }), additionalProperties: false, ...(meta !== undefined && { meta: deepFreeze(structuredClone(meta)) }) })
+  }
+
+  get meta(): DbModelMeta | undefined {
+    return this.options['meta'] as DbModelMeta | undefined
   }
 
   get shape(): S {

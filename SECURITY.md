@@ -1,7 +1,6 @@
 # Security policy
 
-pangol is in beta (0.1.0-beta). Security fixes go into the latest beta release; there is no
-long-term support before 0.1.0. Please report security problems privately.
+pangol is at v0.3 (`0.3.0`). Security fixes go into the latest release; please report security problems privately.
 
 ## Reporting
 

@@ -4,9 +4,8 @@
 // regex flags) goes into x-pangol-* extensions rather than being left out silently.
 import type TS from 'typescript'
 import { toDecimal } from '../money.js'
-import { toDef, type SchemaDef } from '../runtime/def.js'
+import { isSchemaLike, toDef, type SchemaDef } from '../runtime/def.js'
 import { EMAIL, UUID } from '../runtime/validate.js'
-import { Schema } from '../schema.js'
 import { analyze } from './analyze.js'
 import type { CheckResult } from './check.js'
 
@@ -73,13 +72,15 @@ function base(def: SchemaDef, direction: Direction): Json {
     case 'file': return {
       type: 'string', format: 'binary',
       ...(def.maxSize !== undefined && { 'x-pangol-max-size': def.maxSize }),
+      ...(def.types !== undefined && { 'x-pangol-file-types': [...def.types] }),
     }
+    case 'stream': return convert(def.item, direction)
     case 'empty': return {}
   }
 }
 
 /** JSON Schema (2020-12) of a pangol schema. */
-export const jsonSchema = (schema: unknown, direction: Direction): Json => convert(toDef(schema), direction)
+export const jsonSchema = (schema: unknown, direction: Direction): Json => convert(toDef(schema, direction), direction)
 
 // ------------------------------------------------------------------ the document
 
@@ -109,24 +110,26 @@ export function openApi(result: CheckResult, ts: typeof TS, info: { readonly tit
     const space = key.indexOf(' ')
     const method = key.slice(0, space), path = key.slice(space + 1)
     const a = typeof d['handler'] === 'function' ? analyze(ts, d['handler'] as (...args: never[]) => unknown) : undefined
-    const routeAuth = d['auth'] as string | { permission: string }
+    const routeAuth = d['auth'] as string | { permission?: string; scope?: string }
 
     const names = path.split('/').filter((s) => s.startsWith(':')).map((s) => s.slice(1))
-    const params = d['params'] instanceof Schema ? toDef(d['params']) : undefined
+    const params = isSchemaLike(d['params']) ? toDef(d['params']) : undefined
     const paramFields = new Map(params?.kind === 'object' ? params.fields : [])
     const parameters: Json[] = names.map((name) => {
       const field = paramFields.get(name)
       return { name, in: 'path', required: true, schema: field === undefined ? base({ kind: 'id', optional: false, hasDefault: false, private: false }, 'input') : convert(field, 'input') }
     })
-    const query = d['query'] instanceof Schema ? toDef(d['query']) : undefined
+    const query = isSchemaLike(d['query']) ? toDef(d['query']) : undefined
     if (query?.kind === 'object') {
       for (const [name, field] of query.fields) parameters.push({ name, in: 'query', required: !field.optional && !field.hasDefault, schema: convert(field, 'input') })
     }
 
-    const response = d['response'] instanceof Schema ? toDef(d['response']) : undefined
+    const response = isSchemaLike(d['response']) ? toDef(d['response'], 'output') : undefined
     const responses: Record<string, Json> = {}
     if (response?.kind === 'empty') responses['204'] = { description: 'No content' }
-    else {
+    else if (response?.kind === 'stream') {
+      responses['200'] = { description: 'Event stream', content: { 'text/event-stream': { schema: convert(response.item, 'output') } } }
+    } else {
       const content = { 'application/json': { schema: response === undefined ? {} : convert(response, 'output') } }
       // c.created(...) answers 201 (read from the handler's AST); otherwise a returned value is 200
       responses[a?.reads.has('created') === true ? '201' : '200'] = { description: a?.reads.has('created') === true ? 'Created' : 'OK', content }
@@ -151,7 +154,7 @@ export function openApi(result: CheckResult, ts: typeof TS, info: { readonly tit
       operationId: id,
       ...(typeof d['description'] === 'string' && { description: d['description'] }),
       ...(parameters.length > 0 && { parameters }),
-      ...(d['body'] instanceof Schema && {
+      ...(isSchemaLike(d['body']) && {
         requestBody: {
           required: true,
           content: {
@@ -161,7 +164,8 @@ export function openApi(result: CheckResult, ts: typeof TS, info: { readonly tit
       }),
       responses,
       security: routeAuth === 'public' ? [] : routeAuth === 'optional' ? [{}, ...required] : required,
-      ...(typeof routeAuth === 'object' && { 'x-pangol-permission': routeAuth.permission }),
+      ...(typeof routeAuth === 'object' && routeAuth.permission !== undefined && { 'x-pangol-permission': routeAuth.permission }),
+      ...(typeof routeAuth === 'object' && routeAuth.scope !== undefined && { 'x-pangol-scope': routeAuth.scope }),
       ...(owner !== undefined && { 'x-pangol-owner': typeof owner === 'function' ? 'function' : owner }),
     }
   }

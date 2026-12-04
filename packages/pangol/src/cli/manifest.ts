@@ -17,10 +17,11 @@ export type Uses = boolean | 'unknown'
 
 export interface RouteManifest {
   readonly file: string
-  readonly auth: string | { readonly permission: string }
+  readonly auth: string | { readonly permission?: string; readonly scope?: string }
   readonly owner:
     | { readonly kind: 'function'; readonly usesUser: Uses } & Code
     | { readonly kind: 'none' | 'query' | 'missing' }
+  readonly scope?: ({ readonly usesUser: Uses } & Code) | null
   readonly load: Code | null
   /** field path -> schema kind, e.g. { "items[].id": "id", "price": "money?" } ("?" = optional) */
   readonly params: Readonly<Record<string, string>>
@@ -30,6 +31,7 @@ export interface RouteManifest {
   readonly responseIsList: boolean
   readonly usesUser: Uses
   readonly rateLimit: string | null
+  readonly mcp?: boolean
   readonly handler: string
   /** Hashes of the project files this route imports (helpers an owner rule may call). */
   readonly imports: Readonly<Record<string, string>>
@@ -49,7 +51,7 @@ const code = (fn: unknown): Code => {
 }
 
 /** Field paths of a schema: "title", "author.name", "tags[]", "items[].id". */
-export function fieldPaths(schema: unknown): Record<string, string> {
+export function fieldPaths(schema: unknown, direction: 'input' | 'output' = 'input'): Record<string, string> {
   const out: Record<string, string> = {}
   if (schema === undefined) return out
   const walk = (def: SchemaDef, path: string) => {
@@ -59,13 +61,13 @@ export function fieldPaths(schema: unknown): Record<string, string> {
         out[at] = field.kind + (field.optional || field.hasDefault ? '?' : '')
         walk(field, at)
       }
-    } else if (def.kind === 'array') {
+    } else if (def.kind === 'array' || def.kind === 'stream') {
       const at = `${path}[]`
       if (def.item.kind !== 'object') out[at] = def.item.kind
       walk(def.item, at)
     }
   }
-  walk(toDef(schema), '')
+  walk(toDef(schema, direction), '')
   return out
 }
 
@@ -101,19 +103,30 @@ export function buildManifest(ts: typeof TS, root: string, result: CheckResult):
     } else {
       ownerEntry = { kind: owner === 'none' || owner === 'query' ? owner : 'missing' }
     }
+    const scope = d['scope']
+    let scopeEntry: RouteManifest['scope'] = null
+    if (typeof scope === 'function') {
+      const s = analyze(ts, scope as (...args: never[]) => unknown)
+      scopeEntry = { ...code(scope), usesUser: s.reads.has('user') ? true : s.escapes ? 'unknown' : false }
+    }
     const auth = d['auth'] as RouteManifest['auth']
+    const mcpEnabled = d['mcp'] === true || (typeof d['mcp'] === 'object' && d['mcp'] !== null)
     routes[key] = {
       file,
-      auth: typeof auth === 'object' ? { permission: auth.permission } : auth,
+      auth: typeof auth === 'object'
+        ? { ...(auth.permission !== undefined && { permission: auth.permission }), ...(auth.scope !== undefined && { scope: auth.scope }) }
+        : auth,
       owner: ownerEntry,
+      ...(scopeEntry !== null && { scope: scopeEntry }),
       load: d['load'] === undefined ? null : code(d['load']),
       params: fieldPaths(d['params']),
       query: fieldPaths(d['query']),
       body: fieldPaths(d['body']),
-      response: fieldPaths(d['response']),
-      responseIsList: d['response'] !== undefined && toDef(d['response']).kind === 'array',
+      response: fieldPaths(d['response'], 'output'),
+      responseIsList: d['response'] !== undefined && toDef(d['response'], 'output').kind === 'array',
       usesUser: a.reads.has('user') ? true : a.escapes ? 'unknown' : false,
       rateLimit: typeof d['rateLimit'] === 'string' ? d['rateLimit'] : null,
+      ...(mcpEnabled && { mcp: true }),
       handler: code(handler).hash,
       imports: localImports(ts, root, file),
     }

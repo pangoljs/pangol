@@ -1,6 +1,6 @@
-# Handoff: สถานะและงานสู่ v0.1 Beta / GA
+# Handoff: สถานะและงาน v0.1 – v0.3
 
-อัปเดต 2026-12-04 · อัปเกรดเป็น `pangol@0.1.0-beta.0` และ `create-pangol@0.1.0-beta.0`
+อัปเดต 2026-12-04 · อัปเกรดเป็น `pangol@0.3.0` และ `create-pangol@0.3.0`
 
 เอกสารนี้สำหรับคนหรือ AI ที่มาทำงานต่อ อ่านคู่กับ [`AGENTS.md`](../AGENTS.md), [`SPEC.md`](SPEC.md) และ [`DECISIONS.md`](DECISIONS.md)
 ทุกงานด้านล่างมี: เป้าหมาย, หัวข้อใน SPEC, แนวทางที่เสนอ, **คำถามที่ต้องถามเจ้าของโปรเจกต์ก่อนเริ่ม**, เกณฑ์ว่าเสร็จ และหลุมที่รู้แล้ว
@@ -19,6 +19,8 @@
 | Auth bearer/cookie + CSRF, CORS | `src/auth.ts`, `src/runtime/{credentials,cors}.ts` |
 | Adapter: fetch, Bun, Node, **Express** (`pangol/express`) (+ conformance test) | `src/{bun,node,express}.ts`, `test/conformance.test.ts` |
 | Config & Lifecycle: `defineConfig`, `defineServices`, `startServer` (SIGTERM graceful drain) | `src/config.ts`, `src/services.ts` |
+| v0.2: Magic-byte upload (`peekStream`), `t.pagination`, Standard Schema + C11, `scope` filter, `RateLimitStore`/`IdempotencyStore`, PII redaction, `t.stream`/`c.sse`, `verifyWebhookHmac`, `pangol/query`, `pangol db pull|diff` | `src/core/{magic,redact,webhook}.ts`, `src/runtime/{ratelimit,idempotency}.ts`, `src/query.ts`, `src/cli/db.ts` |
+| v0.3: `pangol/workers` (+ `C15` warning), `pangol/otel`, `pangol eject --to hono`, `pangol/mcp` + agent token/scope, `pangol docs` (`llms.txt`), `pangol migrate generate` | `src/{workers,otel,mcp}.ts`, `src/auth.ts`, `src/cli/{eject,docs,migrate}.ts` |
 | Typed client: `pangol/client` (`createClient`, `ApiError`) + `.pangol/api.d.ts` | `src/client.ts`, `src/cli/build.ts` |
 | CLI: `check`, `routes`, `build` (routes + api.d.ts + server.ts), `dev`, `serve`, `openapi` (+ OpenAPI 3.1 test validator), `diff`, manifest | `src/cli/*` |
 | `pangol/register` (รัน .ts บน Node 22.18+) | `src/register.ts`, `src/cli/load.ts` |

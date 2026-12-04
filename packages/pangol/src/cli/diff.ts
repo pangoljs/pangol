@@ -35,7 +35,11 @@ const isOtherId = (field: string) => { const w = words(field); return w.length >
 
 type Auth = RouteManifest['auth']
 const rank = (a: Auth) => (typeof a === 'object' ? 3 : a === 'user' ? 2 : a === 'optional' ? 1 : 0)
-const showAuth = (a: Auth) => (typeof a === 'object' ? `{ permission: '${a.permission}' }` : `'${a}'`)
+const showAuth = (a: Auth) => {
+  if (typeof a !== 'object') return `'${a}'`
+  const parts = [a.permission !== undefined ? `permission: '${a.permission}'` : '', a.scope !== undefined ? `scope: '${a.scope}'` : ''].filter(Boolean)
+  return `{ ${parts.join(', ')} }`
+}
 const method = (key: string) => key.slice(0, key.indexOf(' '))
 const hasParams = (key: string) => key.includes('/:')
 // Becoming public is 🔴, except a GET without params (a listing or a health check): 🟡
@@ -83,6 +87,18 @@ function ownerRules(key: string, base: RouteManifest | undefined, head: RouteMan
   }
 }
 
+function scopeRules(key: string, base: RouteManifest | undefined, head: RouteManifest, push: (c: Change) => void) {
+  const s = head.scope ?? null
+  const was = base?.scope ?? null
+  if (s !== null) {
+    const changed = was === null || was.hash !== s.hash
+    if (changed && s.usesUser === false) push({ level: 'high', route: key, what: 'the scope rule never reads c.user, so list filtering does not depend on who is calling', after: s.source })
+    if (was !== null && was.hash !== s.hash) push({ level: 'medium', route: key, what: 'the scope rule changed', before: was.source, after: s.source })
+  } else if (was !== null) {
+    push({ level: 'high', route: key, what: 'scope rule was removed from list route', before: was.source })
+  }
+}
+
 function routeChanges(key: string, base: RouteManifest | undefined, head: RouteManifest): Change[] {
   const out: Change[] = []
   const push = (c: Change) => out.push(c)
@@ -93,11 +109,19 @@ function routeChanges(key: string, base: RouteManifest | undefined, head: RouteM
     push({ level: head.auth === 'public' ? publicLevel(key) : 'high', route: key, what: `auth is weaker: ${showAuth(base.auth)} → ${showAuth(head.auth)}` })
   } else if (rank(head.auth) > rank(base.auth)) {
     push({ level: 'info', route: key, what: `auth is stronger: ${showAuth(base.auth)} → ${showAuth(head.auth)}` })
-  } else if (typeof head.auth === 'object' && typeof base.auth === 'object' && head.auth.permission !== base.auth.permission) {
-    push({ level: 'medium', route: key, what: `permission changed: ${showAuth(base.auth)} → ${showAuth(head.auth)}` })
+  } else if (
+    typeof head.auth === 'object' &&
+    typeof base.auth === 'object' &&
+    (head.auth.permission !== base.auth.permission || head.auth.scope !== base.auth.scope)
+  ) {
+    push({ level: 'medium', route: key, what: `permission/scope changed: ${showAuth(base.auth)} → ${showAuth(head.auth)}` })
+  }
+  if (head.mcp === true && base?.mcp !== true) {
+    push({ level: 'medium', route: key, what: 'route exposed as an opt-in MCP tool' })
   }
 
   ownerRules(key, base, head, push)
+  scopeRules(key, base, head, push)
 
   if (base !== undefined && base.load?.hash !== head.load?.hash) {
     push({ level: 'medium', route: key, what: head.load === null ? '`load` was removed' : base.load === null ? '`load` was added' : '`load` changed', ...(base.load !== null && { before: base.load.source }), ...(head.load !== null && { after: head.load.source }) })

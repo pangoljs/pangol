@@ -68,12 +68,19 @@ function compile(def: SchemaDef, path: string): Write {
     }
     case 'empty':
       return () => fail(path, 't.empty() responses are sent with c.noContent()')
+    case 'stream':
+      throw new TypeError(`${path}: t.stream() must be the top-level response schema`)
     case 'file': case 'multipart':
       throw new TypeError(`${path}: t.${def.kind}() describes a request body, not a response`)
   }
 }
 
 export function compileSerializer(schema: unknown): (value: unknown) => string {
-  const write = compile(toDef(schema), 'response')
+  const def = toDef(schema, 'output')
+  if (def.kind === 'stream') {
+    const write = compile(def.item, 'response[]')
+    return (value) => (value === undefined ? fail('response[]', 'is missing') : write(value))
+  }
+  const write = compile(def, 'response')
   return (value) => (value === undefined ? fail('response', 'is missing') : write(value))
 }

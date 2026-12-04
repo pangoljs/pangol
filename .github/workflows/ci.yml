@@ -56,6 +56,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter pangol build
+      - run: node scripts/link-bin.mjs
       - run: docker compose -f examples/keycloak-postgres/compose.yaml up -d
       - run: node examples/keycloak-postgres/scripts/wait-for-keycloak.mjs
       - run: pnpm --filter @pangol/example-keycloak-postgres test:integration

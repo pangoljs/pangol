@@ -34,6 +34,7 @@
 | 2026-12-04 | `pangol dev` / `pangol serve` support both `pangol.config.ts` (generated `.pangol/server.ts`) and custom `src/server.ts` | Works out of the box for new projects while preserving custom app entries |
 | 2026-12-04 | `trustProxy` defaults to `false`; trusted hops resolve `X-Forwarded-For` right-to-left | Prevents rate-limit bypass via client-spoofed `X-Forwarded-For` headers |
 | 2026-12-04 | Owner check failures remain `404` always; idempotency deferred to v0.2; core stays pure TypeScript without Go | Preserves non-existence guarantees, zero-dependency edge portability, and avoids FFI/IPC boundary overhead |
+| 2026-12-04 | v0.2/v0.3 release (`0.3.0`): Standard Schema output compiles `additionalProperties: false` (C11); MCP tools are opt-in and always execute through `app.fetch`; stateless agent tokens use Web Crypto HMAC-SHA256 | Preserves build-time filtering without runtime dependencies, ensures zero bypasses on AI tool calls, and runs identically across Node, Bun, and Cloudflare Workers |
 
 ## Open
 
