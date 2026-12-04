@@ -20,7 +20,7 @@ function changed(file, from, to, work) {
   try {
     cpSync(join(root, 'src'), join(dir, 'src'), { recursive: true })
     symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'), 'dir')
-    const source = readFileSync(join(dir, file), 'utf8')
+    const source = readFileSync(join(dir, file), 'utf8').replaceAll('\r\n', '\n')
     assert.ok(source.includes(from), 'mutation must match the documented source')
     writeFileSync(join(dir, file), source.replace(from, to))
     return work(dir)

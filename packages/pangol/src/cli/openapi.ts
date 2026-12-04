@@ -64,11 +64,15 @@ function base(def: SchemaDef, direction: Direction): Json {
     case 'bool': return { type: 'boolean' }
     case 'enum': return { type: 'string', enum: [...def.values] }
     case 'array': return { type: 'array', ...(def.min !== undefined && { minItems: def.min }), ...(def.max !== undefined && { maxItems: def.max }), items: convert(def.item, direction) }
-    case 'object': return {
+    case 'object': case 'multipart': return {
       type: 'object',
       properties: Object.fromEntries(def.fields.map(([name, field]) => [name, convert(field, direction)])),
       required: def.fields.filter(([, f]) => !f.optional && !f.hasDefault).map(([name]) => name),
       ...(direction === 'output' && { additionalProperties: false }),
+    }
+    case 'file': return {
+      type: 'string', format: 'binary',
+      ...(def.maxSize !== undefined && { 'x-pangol-max-size': def.maxSize }),
     }
     case 'empty': return {}
   }
@@ -147,7 +151,14 @@ export function openApi(result: CheckResult, ts: typeof TS, info: { readonly tit
       operationId: id,
       ...(typeof d['description'] === 'string' && { description: d['description'] }),
       ...(parameters.length > 0 && { parameters }),
-      ...(d['body'] instanceof Schema && { requestBody: { required: true, content: { 'application/json': { schema: jsonSchema(d['body'], 'input') } } } }),
+      ...(d['body'] instanceof Schema && {
+        requestBody: {
+          required: true,
+          content: {
+            [toDef(d['body']).kind === 'multipart' ? 'multipart/form-data' : 'application/json']: { schema: jsonSchema(d['body'], 'input') },
+          },
+        },
+      }),
       responses,
       security: routeAuth === 'public' ? [] : routeAuth === 'optional' ? [{}, ...required] : required,
       ...(typeof routeAuth === 'object' && { 'x-pangol-permission': routeAuth.permission }),

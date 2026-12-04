@@ -5,13 +5,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
-const bin = new URL('../dist/main.js', import.meta.url)
+import { fileURLToPath } from 'node:url'
+
+const bin = fileURLToPath(new URL('../dist/main.js', import.meta.url))
 function sandbox(fn) {
   const root = mkdtempSync(join(tmpdir(), 'create-pangol-'))
   try { fn(root) } finally { rmSync(root, { recursive: true, force: true }) }
 }
 function run(root, args, input = '') {
-  return spawnSync(process.execPath, [bin.pathname, ...args], { cwd: root, input, encoding: 'utf8' })
+  return spawnSync(process.execPath, [bin, ...args], { cwd: root, input, encoding: 'utf8' })
 }
 for (const runtime of ['node', 'bun']) {
   test(`creates a complete ${runtime} project without installing`, () => sandbox(root => {
@@ -20,7 +22,7 @@ for (const runtime of ['node', 'bun']) {
     const dir = join(root, 'my-app')
     const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
     assert.equal(pkg.name, 'my-app')
-    assert.equal(pkg.dependencies.pangol, '0.1.0-alpha.0')
+    assert.equal(pkg.dependencies.pangol, '0.1.0-beta.0')
     assert.deepEqual(Object.keys(pkg.scripts).sort(), ['build', 'check', 'dev', 'start', 'test'])
     assert.match(readFileSync(join(dir, 'src/server.ts'), 'utf8'), new RegExp(`pangol/${runtime}`))
     assert.match(readFileSync(join(dir, 'AGENTS.md'), 'utf8'), /npm run check/)

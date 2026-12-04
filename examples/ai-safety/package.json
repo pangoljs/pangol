@@ -7,7 +7,7 @@
     "typecheck": "pangol check",
     "build": "pangol build",
     "test": "node --test test/*.test.mjs",
-    "test:bun": "bun test test/*.test.mjs"
+    "test:bun": "bun test test/"
   },
   "dependencies": { "pangol": "workspace:*" },
   "devDependencies": { "typescript": "^5.9.3" }

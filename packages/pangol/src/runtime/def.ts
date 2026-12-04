@@ -13,9 +13,10 @@ export type SchemaDef = Modifiers & (
   | { readonly kind: 'int' | 'number' } & Bounded
   | { readonly kind: 'bool' }
   | { readonly kind: 'empty' }
+  | { readonly kind: 'file'; readonly maxSize?: number }
   | { readonly kind: 'enum'; readonly values: readonly string[] }
   | { readonly kind: 'array'; readonly item: SchemaDef } & Bounded
-  | { readonly kind: 'object'; readonly fields: readonly (readonly [name: string, def: SchemaDef])[] }
+  | { readonly kind: 'object' | 'multipart'; readonly fields: readonly (readonly [name: string, def: SchemaDef])[] }
 )
 
 const num = (v: unknown) => (typeof v === 'number' ? v : undefined)
@@ -37,6 +38,10 @@ export function toDef(schema: unknown): SchemaDef {
     }
     case 'id': case 'uuid': case 'bool': case 'empty':
       return { ...modifiers, kind: schema.kind }
+    case 'file': {
+      const maxSize = num(o['maxSize'])
+      return { ...modifiers, kind: 'file', ...(maxSize !== undefined && { maxSize }) }
+    }
     case 'int': case 'number':
       return { ...modifiers, kind: schema.kind, ...bounds(o) }
     case 'email': {
@@ -57,15 +62,15 @@ export function toDef(schema: unknown): SchemaDef {
     }
     case 'array':
       return { ...modifiers, kind: 'array', item: toDef(o['item']), ...bounds(o) }
-    case 'object': {
+    case 'object': case 'multipart': {
       const properties = o['properties']
-      if (typeof properties !== 'object' || properties === null) throw new TypeError('t.object needs an object of schemas')
+      if (typeof properties !== 'object' || properties === null) throw new TypeError(`t.${schema.kind} needs an object of schemas`)
       const fields = Object.entries(properties).map(([name, s]) => {
         // `out[name] = value` on a plain object would set its prototype instead of a field
-        if (name === '__proto__') throw new TypeError('t.object: a field cannot be named "__proto__"')
+        if (name === '__proto__') throw new TypeError(`t.${schema.kind}: a field cannot be named "__proto__"`)
         return [name, toDef(s)] as const
       })
-      return { ...modifiers, kind: 'object', fields }
+      return { ...modifiers, kind: schema.kind, fields }
     }
     default:
       throw new TypeError(`unknown schema kind "${schema.kind}"`)

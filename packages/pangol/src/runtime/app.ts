@@ -2,7 +2,8 @@
 // pipeline of SPEC section 3. Steps that are synchronous stay synchronous: a Promise is only
 // created when resolve, load, owner, the handler or the body read is async.
 import type { AuthDefinition, AuthRequest, User } from '../auth.js'
-import { Reject, checkPath, decodeUtf8, isJson, parseJson, pathFromUrl, safeSegment } from '../core/strict.js'
+import type { TrustProxy } from '../config.js'
+import { MULTIPART_LIMITS, Reject, boundaryOf, checkPath, decodeUtf8, isJson, parseJson, parseMultipart, pathFromUrl, safeSegment } from '../core/strict.js'
 import { Schema } from '../schema.js'
 import { toDef } from './def.js'
 import { compileCors, type CorsOptions } from './cors.js'
@@ -23,6 +24,8 @@ export interface AppOptions {
    * trusts them for writes (SPEC section 12). Off when left out.
    */
   readonly cors?: CorsOptions
+  readonly basePath?: string
+  readonly trustProxy?: TrustProxy
   readonly limits?: { readonly body?: number }
   /** Server-side log for 500s; details never reach the client. Default: console.error. */
   readonly log?: (message: string) => void
@@ -130,6 +133,7 @@ interface Compiled {
   readonly params?: (v: unknown) => unknown
   readonly query?: (v: unknown) => unknown
   readonly body?: (v: unknown) => unknown
+  readonly isMultipart: boolean
   readonly empty: boolean
   readonly serialize: (v: unknown) => string
   readonly load?: (c: Context) => unknown
@@ -193,8 +197,9 @@ function compileRoute(key: string, def: Definition, hasAuth: boolean, problems: 
   if (fn(load)) compiled.load = load as NonNullable<Compiled['load']>
   if (fn(owner)) compiled.owner = owner as NonNullable<Compiled['owner']>
   if (problems.length > before) return null
+  const isMultipart = body instanceof Schema && toDef(body).kind === 'multipart'
   const empty = response instanceof Schema && toDef(response).kind === 'empty'
-  const route = { ...compiled, key, auth: auth as AuthMode, names, handler: handler as Compiled['handler'], empty } as Compiled
+  const route = { ...compiled, key, auth: auth as AuthMode, names, handler: handler as Compiled['handler'], isMultipart, empty } as Compiled
   return { method, path, route }
 }
 
@@ -220,12 +225,15 @@ class Context {
   body: unknown = undefined
   resource: unknown = undefined
   readonly #req: Incoming
-  constructor(public params: unknown, readonly user: User | null, req: Incoming) {
+  readonly #ipOf: (req: Incoming) => string
+  #ip: string | undefined
+  constructor(public params: unknown, readonly user: User | null, req: Incoming, ipOf: (req: Incoming) => string) {
     this.#req = req
+    this.#ipOf = ipOf
   }
 
   /** The client address; adapters may look it up only when it is read. */
-  get ip(): string { return this.#req.ip }
+  get ip(): string { return this.#ip ??= this.#ipOf(this.#req) }
   /** Read only when the handler asks, so adapters can build Headers lazily. */
   get headers(): Headers { return this.#req.headers }
   // On the prototype; they do not use `this`, so `({ fail }) => fail(409, '…')` works.
@@ -254,18 +262,67 @@ function parseQuery(qs: string): Record<string, string> {
 
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
+const normalizeIp = (ip: string): string => {
+  const trimmed = ip.trim()
+  return trimmed.startsWith('::ffff:') || trimmed.startsWith('::FFFF:') ? trimmed.slice(7) : trimmed
+}
+
+function ipResolver(trustProxy: TrustProxy | undefined): (req: Incoming) => string {
+  if (trustProxy === undefined || trustProxy === false) return (req) => req.ip
+  if (trustProxy === true) {
+    return (req) => {
+      const xff = req.header('x-forwarded-for')
+      if (xff === null || xff.trim() === '') return normalizeIp(req.ip)
+      const parts = xff.split(',').map(normalizeIp).filter(Boolean)
+      return parts.length > 0 ? (parts[parts.length - 1] as string) : normalizeIp(req.ip)
+    }
+  }
+  const set = typeof trustProxy === 'function' ? undefined : new Set(trustProxy.map(normalizeIp))
+  const isTrusted = typeof trustProxy === 'function' ? trustProxy : (ip: string) => set!.has(ip)
+  return (req) => {
+    const peer = normalizeIp(req.ip)
+    if (peer === '' || !isTrusted(peer)) return peer
+    const xff = req.header('x-forwarded-for')
+    if (xff === null || xff.trim() === '') return peer
+    const parts = xff.split(',').map(normalizeIp).filter(Boolean)
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const hop = parts[i] as string
+      if (!isTrusted(hop)) return hop
+    }
+    return parts[0] ?? peer
+  }
+}
+
 // Every startup check, without starting anything: createApp throws on these, `pangol check` reports them.
 function compileApp(options: AppOptions) {
   const { auth, routes } = options
   const router = new Router<Compiled>()
   const problems: Problem[] = []
+  let prefix = ''
+  if (options.basePath !== undefined && options.basePath !== '' && options.basePath !== '/') {
+    if (checkPath(options.basePath) !== options.basePath || options.basePath.endsWith('/')) {
+      problems.push({ what: `basePath "${options.basePath}" must be a canonical path without a trailing slash`, fix: 'use e.g. basePath: "/api/v2"' })
+    } else {
+      prefix = options.basePath
+    }
+  }
   const cors = options.cors === undefined ? undefined
     : compileCors(options.cors, auth !== undefined && auth.from !== 'bearer', { json: JSON_HEADERS, empty: SECURITY_HEADERS }, problems)
+  const byPath = new Map<string, Map<Method, Compiled>>()
   for (const [key, def] of Object.entries(routes)) {
     const r = compileRoute(key, def as Definition, auth !== undefined, problems)
-    if (r !== null && !router.add(r.method, r.path, r.route)) problems.push({ key, what: 'the same method and path is defined twice', fix: 'remove or rename one of them', rule: 'C14' })
+    if (r !== null) {
+      if (!router.add(r.method, r.path, r.route)) {
+        problems.push({ key, what: 'the same method and path is defined twice', fix: 'remove or rename one of them', rule: 'C14' })
+      } else {
+        const fullPath = prefix === '' ? r.path : (r.path === '/' ? prefix : prefix + r.path)
+        let methods = byPath.get(fullPath)
+        if (methods === undefined) byPath.set(fullPath, methods = new Map())
+        methods.set(r.method, r.route)
+      }
+    }
   }
-  return { router, problems, cors }
+  return { router, problems, cors, prefix, byPath }
 }
 
 /** The problems that would stop createApp(options), as data. */
@@ -274,9 +331,11 @@ export const findProblems = (options: AppOptions): readonly Problem[] => compile
 export function createApp(options: AppOptions): App {
   const { auth, limits = {}, log = (m: string) => console.error(m) } = options
   const bodyLimit = limits.body ?? 1024 * 1024
-  const { router, problems, cors } = compileApp(options)
+  const multipartLimits = { ...MULTIPART_LIMITS, maxFileBytes: bodyLimit }
+  const { router, problems, cors, prefix, byPath } = compileApp(options)
   if (problems.length > 0) throw new Error(`pangol: ${problems.length} problem(s), the app was not started.\n${problems.map(format).join('\n')}`)
   const trusted = cors?.origins ?? new Set<string>()
+  const resolveIp = ipResolver(options.trustProxy)
 
   const fail = (route: Compiled, e: unknown): Out => {
     if (e instanceof ValidationError) return error(400, `${e.field} ${e.message}`, e.field)
@@ -353,34 +412,44 @@ export function createApp(options: AppOptions): App {
     return isThenable(out) ? Promise.resolve(out).then((o) => finish(route, o)) : finish(route, out)
   }
 
-  function afterAuth(route: Compiled, req: Incoming, values: readonly string[], user: User | null): Step {
-    if (route.limiter !== undefined && !route.limiter.hit(`${req.ip}|${user?.id ?? ''}`)) return error(429, 'too many requests')
+  function afterAuth(route: Compiled, req: Incoming, values: readonly string[], user: User | null, decoded: boolean): Step {
+    if (route.limiter !== undefined && !route.limiter.hit(`${resolveIp(req)}|${user?.id ?? ''}`)) return error(429, 'too many requests')
     const raw: Record<string, string> = {}
     const names = route.names
     for (let i = 0; i < names.length; i++) {
       const name = names[i] as string
-      let v: string
-      try { v = decodeURIComponent(values[i] ?? '') } catch { throw new ValidationError(`params.${name}`, 'is invalid') }
+      let v = values[i] ?? ''
+      if (!decoded) {
+        try { v = decodeURIComponent(v) } catch { throw new ValidationError(`params.${name}`, 'is invalid') }
+      }
       if (!safeSegment(v) || v.length > 200) throw new ValidationError(`params.${name}`, 'is invalid')
       raw[name] = v
     }
-    const c = new Context(route.params ? route.params(raw) : raw, user, req)
+    const c = new Context(route.params ? route.params(raw) : raw, user, req, resolveIp)
     if (route.query) c.query = route.query(parseQuery(req.query))
     if (route.body === undefined) return afterInput(route, c)
-    if (!isJson(req.header('content-type'))) return error(415, 'expected application/json')
     const validate = route.body
+    if (route.isMultipart) {
+      const boundary = boundaryOf(req.header('content-type'))
+      if (boundary === null) return error(415, 'expected multipart/form-data')
+      return req.readBody(bodyLimit).then((bytes) => {
+        c.body = validate(parseMultipart(bytes, boundary, multipartLimits))
+        return afterInput(route, c)
+      })
+    }
+    if (!isJson(req.header('content-type'))) return error(415, 'expected application/json')
     return req.readBody(bodyLimit).then((bytes) => {
       c.body = validate(parseJson(decodeUtf8(bytes)))
       return afterInput(route, c)
     })
   }
 
-  const afterUser = (route: Compiled, req: Incoming, values: readonly string[], u: User | null | Out): Step =>
-    (u instanceof Out ? u : afterAuth(route, req, values, u))
-  function run(route: Compiled, req: Incoming, values: readonly string[]): Step {
+  const afterUser = (route: Compiled, req: Incoming, values: readonly string[], u: User | null | Out, decoded: boolean): Step =>
+    (u instanceof Out ? u : afterAuth(route, req, values, u, decoded))
+  function run(route: Compiled, req: Incoming, values: readonly string[], decoded = false): Step {
     try {
       const user = authenticate(route, req)
-      const out = isThenable(user) ? Promise.resolve(user).then((u) => afterUser(route, req, values, u)) : afterUser(route, req, values, user)
+      const out = isThenable(user) ? Promise.resolve(user).then((u) => afterUser(route, req, values, u, decoded)) : afterUser(route, req, values, user, decoded)
       return isThenable(out) ? out.then(undefined, (e: unknown) => fail(route, e)) : out
     } catch (e) {
       return fail(route, e)
@@ -392,7 +461,12 @@ export function createApp(options: AppOptions): App {
   const dispatch: Handle = (method, url, header, incoming) => {
     const path = pathFromUrl(url)
     if (path === null) return BAD_PATH
-    const found = router.find(method, path)
+    let routePath = path
+    if (prefix !== '') {
+      if (path !== prefix && !path.startsWith(prefix + '/')) return NOT_FOUND
+      routePath = path.length === prefix.length ? '/' : path.slice(prefix.length)
+    }
+    const found = router.find(method, routePath)
     if (found === null) return NOT_FOUND
     if ('allow' in found) {
       if (cors !== undefined && method === 'OPTIONS' && header('access-control-request-method') !== null) {
@@ -420,6 +494,61 @@ export function createApp(options: AppOptions): App {
     const out = handle(request.method, request.url, header, (target, query) => new FetchIncoming(request, target, query, header, ip))
     return isThenable(out) ? out.then(toResponse) : toResponse(out)
   }
+
+  // Native Bun.serve routes (SPEC section 3, HANDOFF section 3.6): skips router.find() and skips
+  // reading request.url on static routes with no query/auth, while keeping strict checks intact.
+  const bunRoutes: Record<string, Respond> = {}
+  const EMPTY: readonly string[] = Object.freeze([])
+  for (const [fullPath, methods] of byPath) {
+    const allow = [...methods.keys()].join(', ')
+    const g = methods.get('GET'), po = methods.get('POST'), pu = methods.get('PUT'), pa = methods.get('PATCH'), d = methods.get('DELETE')
+    bunRoutes[fullPath] = (request, ip) => {
+      const method = request.method
+      const route = method === 'GET' ? g : method === 'POST' ? po : method === 'PUT' ? pu : method === 'PATCH' ? pa : method === 'DELETE' ? d : undefined
+      const header = (name: string) => request.headers.get(name)
+      let out: Step
+      if (route === undefined) {
+        if (cors !== undefined && method === 'OPTIONS' && header('access-control-request-method') !== null) {
+          const headers = cors.preflight(header('origin'), allow)
+          out = headers === null ? CORS_BLOCKED : new Out(204, null, undefined, headers)
+        } else {
+          out = new Out(405, METHOD_NOT_ALLOWED, allow)
+        }
+      } else if (route.names.length === 0) {
+        let query = ''
+        let target = fullPath
+        if (route.query !== undefined || route.auth !== 'public') {
+          const url = request.url
+          const q = url.indexOf('?')
+          if (q !== -1) { query = url.slice(q + 1); target = `${fullPath}?${query}` }
+        }
+        out = run(route, new FetchIncoming(request, target, query, header, ip), EMPTY, true)
+      } else {
+        const url = request.url
+        const path = pathFromUrl(url)
+        if (path === null) {
+          out = BAD_PATH
+        } else {
+          const reqParams = (request as Request & { readonly params?: Readonly<Record<string, string>> }).params
+          if (reqParams === undefined) {
+            return respond(request, ip)
+          }
+          const q = url.indexOf('?')
+          const query = q === -1 ? '' : url.slice(q + 1)
+          const values = route.names.length === 1
+            ? [reqParams[route.names[0] as string] ?? '']
+            : route.names.map((n) => reqParams[n] ?? '')
+          out = run(route, new FetchIncoming(request, query === '' ? path : `${path}?${query}`, query, header, ip), values, true)
+        }
+      }
+      if (cors !== undefined) {
+        const decorate = withCors(header('origin'))
+        out = isThenable(out) ? out.then(decorate) : decorate(out)
+      }
+      return isThenable(out) ? out.then(toResponse) : toResponse(out)
+    }
+  }
+
   const app: App = {
     limits: Object.freeze({ body: bodyLimit }),
     fetch(request, info = {}) {
@@ -427,14 +556,18 @@ export function createApp(options: AppOptions): App {
       return Promise.resolve(respond(request, () => ip))
     },
   }
-  handlers.set(app, { handle, respond })
+  handlers.set(app, { handle, respond, bun: { routes: bunRoutes, fallback: respond } })
   return app
 }
 
 export type Handle = (method: string, url: string, header: (name: string) => string | null, incoming: (target: string, query: string) => Incoming) => Out | Promise<Out>
 /** Answer a fetch Request; `ip` is called only if the route needs the client address. */
 export type Respond = (request: Request, ip: () => string) => Response | Promise<Response>
-const handlers = new WeakMap<App, { readonly handle: Handle; readonly respond: Respond }>()
+export interface BunDispatch {
+  readonly routes: Readonly<Record<string, Respond>>
+  readonly fallback: Respond
+}
+const handlers = new WeakMap<App, { readonly handle: Handle; readonly respond: Respond; readonly bun: BunDispatch }>()
 const BAD_PATH = error(400, 'invalid path')
 const CORS_BLOCKED = error(403, 'origin not allowed')
 const METHOD_NOT_ALLOWED = JSON.stringify({ error: 'method not allowed' })
@@ -447,6 +580,11 @@ export function handlerOf(app: App): Handle {
 /** For fetch-style adapters in this package (Bun): app.fetch without the Promise when not needed. */
 export function responderOf(app: App): Respond {
   return internals(app).respond
+}
+
+/** For pangol/bun: native Bun.serve routes table + fetch fallback. */
+export function bunDispatchOf(app: App): BunDispatch {
+  return internals(app).bun
 }
 
 function internals(app: App) {

@@ -117,6 +117,8 @@ interface StringOptions extends Bounds { pattern?: RegExp | undefined }
 type NumberOptions = Bounds
 type ArrayOptions = Bounds
 interface EmailOptions { max?: number | undefined }
+export interface FileOptions { readonly maxSize?: number | undefined }
+export interface FileValue { readonly filename: string; readonly type: string; readonly data: Uint8Array }
 
 export const t = Object.freeze({
   string: (options: StringOptions = {}): Schema<string> => new Schema('string', {
@@ -143,6 +145,19 @@ export const t = Object.freeze({
     new Schema('array', { ...bounds('array', options, isLength, LENGTH, 1_000), item }),
   object: <const S extends Shape>(properties: S): Schema<ObjectOutput<S>, PrivateIn<S>> =>
     new Schema('object', { properties: Object.freeze({ ...properties }), additionalProperties: false }),
+  /** Multipart form-data body schema (`t.file` + text fields). Only valid as a route `body`. */
+  multipart: <const S extends Shape>(properties: S): Schema<ObjectOutput<S>, PrivateIn<S>> => {
+    if (Object.hasOwn(properties, '__proto__')) throw new TypeError('t.multipart: a field cannot be named "__proto__"')
+    return new Schema('multipart', { properties: Object.freeze({ ...properties }) })
+  },
+  /** An uploaded file part inside `t.multipart(...)`. MIME magic-byte checks belong to v0.2. */
+  file: (options: FileOptions = {}): Schema<FileValue> => {
+    const { maxSize } = options
+    if (maxSize !== undefined && !isLength(maxSize)) {
+      throw new TypeError(`t.file: maxSize must be ${LENGTH}, got ${String(maxSize)}`)
+    }
+    return new Schema('file', maxSize === undefined ? {} : { maxSize })
+  },
   /** An entity declared once; routes take the parts they need with pick, omit, partial and public. */
   model: <const S extends Shape>(properties: S): Model<S> => new Model(properties),
   empty: (): Schema<undefined> => new Schema('empty'),

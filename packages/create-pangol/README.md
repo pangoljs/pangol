@@ -2,11 +2,11 @@
 
 Create a pangol TypeScript API for Node or Bun. No runtime dependencies and no automatic dependency installation.
 
-This package is implemented locally and has not yet been published to npm. After its first alpha publication:
+This package is implemented locally and has not yet been published to npm. After its first beta publication:
 
 ```sh
-npm create pangol@alpha my-api -- --runtime node
-# or: npm create pangol@alpha my-api -- --runtime bun
+npm create pangol@beta my-api -- --runtime node
+# or: npm create pangol@beta my-api -- --runtime bun
 cd my-api
 npm install
 npm test
@@ -41,7 +41,7 @@ Build and run the repository's CI checks before publishing. Check the packed fil
 npm login
 npm whoami
 npm pack --dry-run
-npm publish --access public --tag alpha
+npm publish --access public --tag beta
 npm view create-pangol version dist-tags
 ```
 
@@ -49,11 +49,11 @@ Complete npm's authentication prompts. First publication establishes the package
 
 Then configure this package's trusted publisher on npm: GitHub owner `pangoljs`, repository `pangol`, workflow `release.yml`, environment `npm`, matching the framework's staged-publishing setup. The package needs its own configuration. Keep direct publishing and dist-tag permissions off for that trusted publisher.
 
-Subsequent releases use tags such as `create-pangol-v0.1.0-alpha.1` matching this package's `package.json`; framework releases continue to use `v*`. The workflow stages only the selected package. A maintainer reviews and approves with 2FA:
+Subsequent releases use tags such as `create-pangol-v0.1.0-beta.1` matching this package's `package.json`; framework releases continue to use `v*`. The workflow stages only the selected package. A maintainer reviews and approves with 2FA:
 
 ```sh
 npm stage list create-pangol
 npm stage approve <stage-id>
 ```
 
-Alpha releases use `--tag alpha`; `npm create pangol@latest` becomes the documented stable entry point when a release is intentionally published with `latest`. Do not move `latest` to an alpha.
+Beta releases use `--tag beta`; `npm create pangol@latest` becomes the documented stable entry point when a release is intentionally published with `latest`. Do not move `latest` to a prerelease.

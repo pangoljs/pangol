@@ -1,4 +1,4 @@
-import { readdirSync, existsSync, lstatSync, unlinkSync, mkdirSync, symlinkSync, chmodSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 // Ensure pangol CLI binary is accessible in workspace .bin directories
@@ -14,10 +14,15 @@ if (existsSync(target)) {
     const binPath = resolve(binDir, 'pangol')
     try {
       mkdirSync(binDir, { recursive: true })
-      try {
-        if (lstatSync(binPath)) unlinkSync(binPath)
-      } catch {}
-      symlinkSync(target, binPath)
+      if (process.platform === 'win32') {
+        writeFileSync(`${binPath}.cmd`, `@echo off\r\nnode "${target}" %*\r\n`)
+        writeFileSync(`${binPath}.ps1`, `node "${target}" @args\r\n`)
+      } else {
+        try {
+          if (lstatSync(binPath)) unlinkSync(binPath)
+        } catch {}
+        symlinkSync(target, binPath)
+      }
     } catch {}
   }
 }

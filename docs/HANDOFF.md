@@ -1,6 +1,6 @@
-# Handoff: งานที่เหลือของ v0.1
+# Handoff: สถานะและงานสู่ v0.1 Beta / GA
 
-อัปเดต 2026-10-19 · ต่อจาก `pangol@0.1.0-alpha.0` ที่ publish แล้ว
+อัปเดต 2026-12-04 · อัปเกรดเป็น `pangol@0.1.0-beta.0` และ `create-pangol@0.1.0-beta.0`
 
 เอกสารนี้สำหรับคนหรือ AI ที่มาทำงานต่อ อ่านคู่กับ [`AGENTS.md`](../AGENTS.md), [`SPEC.md`](SPEC.md) และ [`DECISIONS.md`](DECISIONS.md)
 ทุกงานด้านล่างมี: เป้าหมาย, หัวข้อใน SPEC, แนวทางที่เสนอ, **คำถามที่ต้องถามเจ้าของโปรเจกต์ก่อนเริ่ม**, เกณฑ์ว่าเสร็จ และหลุมที่รู้แล้ว
@@ -12,13 +12,15 @@
 | ส่วน | ไฟล์หลัก |
 |---|---|
 | `route()` + type inference ของ `c` | `src/route.ts` |
-| Schema: primitive, `t.money`, `t.email`, `t.uuid`, `t.model` + `.private()` | `src/schema.ts`, `src/money.ts` |
-| Validator / serializer ที่ compile จาก schema | `src/runtime/{def,validate,serialize}.ts` |
-| Pipeline ตาม SPEC 3 (path → route → auth → rate limit → validate → load → owner → handler → serialize) | `src/runtime/app.ts` |
+| Schema: primitive, `t.money`, `t.email`, `t.uuid`, `t.model` + `.private()`, `t.multipart`, `t.file` | `src/schema.ts`, `src/money.ts` |
+| Validator / serializer ที่ compile จาก schema (รวม multipart validation) | `src/runtime/{def,validate,serialize}.ts` |
+| Pipeline ตาม SPEC 3 + `basePath` + `trustProxy` (path → route → auth → rate limit → validate → load → owner → handler → serialize) | `src/runtime/app.ts` |
 | Strict parser (path, content-type, JSON, **multipart**), CVE + fuzz test | `src/core/strict.ts`, `test/security/` |
 | Auth bearer/cookie + CSRF, CORS | `src/auth.ts`, `src/runtime/{credentials,cors}.ts` |
-| Adapter: fetch, Bun, Node (+ conformance test เทียบทุก adapter) | `src/{bun,node}.ts`, `test/conformance.test.ts` |
-| CLI: `check`, `routes`, `build`, `openapi`, `diff`, manifest | `src/cli/*` |
+| Adapter: fetch, Bun, Node, **Express** (`pangol/express`) (+ conformance test) | `src/{bun,node,express}.ts`, `test/conformance.test.ts` |
+| Config & Lifecycle: `defineConfig`, `defineServices`, `startServer` (SIGTERM graceful drain) | `src/config.ts`, `src/services.ts` |
+| Typed client: `pangol/client` (`createClient`, `ApiError`) + `.pangol/api.d.ts` | `src/client.ts`, `src/cli/build.ts` |
+| CLI: `check`, `routes`, `build` (routes + api.d.ts + server.ts), `dev`, `serve`, `openapi` (+ OpenAPI 3.1 test validator), `diff`, manifest | `src/cli/*` |
 | `pangol/register` (รัน .ts บน Node 22.18+) | `src/register.ts`, `src/cli/load.ts` |
 | Benchmark เทียบ Hono/Elysia | `bench/` (ผลใน `bench/README.md`) |
 
@@ -41,9 +43,18 @@ workflow อยู่ใน main แล้ว; การมี workflow ไม�
 6. **Core ไม่มี runtime dependency** และไม่ทำงานต่อ request ที่ทำตอน start ได้; ถ้าขนาด bundle หรือ type instantiation เปลี่ยน ให้รายงาน (`pnpm typeperf`)
 7. **Hot path:** ห้ามเขียน object literal ที่มี getter ต่อ request (ทำให้ V8 pretenure/deopt วนจน GC ทุก ~100 ms) ใช้ class แทน และห้ามสร้าง closure ต่อ request บนทาง sync ดู commit `perf:` และ `bench/README.md`
 
-## 3. งานถัดไป (เรียงตามที่แนะนำ)
+## 3. สถานะงาน v0.1 Beta (อัปเดต 2026-12-04)
 
-### 3.1 OpenAPI: `pangol openapi`
+- **3.1 OpenAPI (`pangol openapi`):** เสร็จแล้ว รวม structural OpenAPI 3.1.0 validator ใน `test/helpers/openapi31.ts` และรองรับ `multipart/form-data`
+- **3.2 Typed client (`.pangol/api.d.ts` + `pangol/client`):** เสร็จแล้ว `t.money` เป็น `string` ตาม wire format, zero server deps, typecheck 2,000 routes ผ่านเกณฑ์ < 2 s
+- **3.3 `t.multipart` + `t.file`:** เสร็จแล้ว (v0.1 ใช้ `maxSize`; เลื่อน `types`/magic bytes ไป v0.2 ตามที่ตัดสินใจแล้ว)
+- **3.4 `pangol dev` / `pangol serve` + `defineConfig` + `defineServices` + `pangolExpress` + `basePath` + `trustProxy`:** เสร็จแล้วพร้อม unit และ e2e tests
+- **3.5 `packages/create-pangol`:** อัปเดตเป็น `0.1.0-beta.0` พร้อมเทสต์บน Windows และ POSIX (เหลือขั้นตอนเจ้าของ publish ครั้งแรกบน npm)
+- **3.6 Bun native `routes` (`pangol/bun`):** ใช้ `Bun.serve({ routes })` ผ่าน `bunDispatchOf(app)` แล้ว (ข้าม `router.find()` และไม่แตะ `request.url` บน static routes ที่ไม่มี query/auth โดยยังคง strict path check และ `safeSegment` ครบตาม SPEC 3/8); `app.fetch` (Edge) ไม่ได้รับผลกระทบ. ที่เหลือคือวัด `bench/` แบบ A/B บน Linux ด้วย `wrk` + `taskset`
+
+---
+
+### 3.1 OpenAPI: `pangol openapi` (reference)
 
 **สถานะ: เสร็จแล้ว** (branch `feat/openapi`) ดู SPEC 11 "การทำงาน (v0.1)" ข้อที่ยังไม่ได้ทำ: ตรวจเอกสารด้วย validator ทางการของ OpenAPI 3.1 (ต้องเพิ่ม devDependency)
 
@@ -166,6 +177,4 @@ workflow อยู่ใน main แล้ว; การมี workflow ไม�
 
 ## 5. คำถามที่ยังเปิดจาก DECISIONS.md
 
-- Idempotency: อยู่ใน core (`idempotent: true`) หรือ plugin, เก็บ key ที่ไหน นานเท่าไร
-- เปลี่ยน owner failure เป็น 403 ราย route ได้ไหม
-- Domain (`pangol.dev`?) และเครื่องหมายการค้า
+- Domain (`pangol.dev`?) และเครื่องหมายการค้า (ส่วนคำถาม v0.1 อื่นๆ ตัดสินใจและ implement ใน `0.1.0-beta.0` แล้ว ดู `DECISIONS.md`)

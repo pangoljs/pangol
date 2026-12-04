@@ -77,6 +77,8 @@ describe('pangol binary', () => {
     const generated = readFileSync(join(project, '.pangol/routes.ts'), 'utf8')
     expect(generated).toContain(`import r0 from "../src/routes/health.get.js"`)
     expect(generated).toContain(`"GET /posts/:id": r1,`)
+    const apiDts = readFileSync(join(project, '.pangol/api.d.ts'), 'utf8')
+    expect(apiDts).toContain(`"GET /posts/:id":`)
     // the generated table works: run a tiny server script through this runtime
     write('src/server.ts', `import { createApp } from 'pangol'
 import auth from './auth.js'
