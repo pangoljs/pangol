@@ -9,6 +9,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { parseDrizzleSchema, parsePrismaSchema, parseSqlDdl, renderModelsGen } from '../../src/cli/db.js'
 
 const pkg = fileURLToPath(new URL('../..', import.meta.url))
+async function openSqliteRw(path: string): Promise<{ exec(sql: string): void; close(): void }> {
+  if ('Bun' in globalThis) {
+    const mod = await import('bun:sqlite' as string) as { Database: new (p: string) => { exec(sql: string): void; close(): void } }
+    return new mod.Database(path)
+  }
+  const mod = await import('node:sqlite' as string) as { DatabaseSync: new (p: string) => { exec(sql: string): void; close(): void } }
+  return new mod.DatabaseSync(path)
+}
 let project = ''
 
 beforeAll(() => {
@@ -94,9 +102,8 @@ describe('v0.2 db pull & db diff parsers', () => {
       }
     }
 
-    const sqlite = await import('node:sqlite' as string) as { DatabaseSync: new (p: string) => { exec(sql: string): void; close(): void } }
     const dbPath = join(project, 'app.sqlite')
-    const db = new sqlite.DatabaseSync(dbPath)
+    const db = await openSqliteRw(dbPath)
     db.exec('CREATE TABLE items (id TEXT PRIMARY KEY, title TEXT NOT NULL, price NUMERIC(10, 2) NOT NULL, secret_note TEXT);')
     db.close()
 
@@ -109,7 +116,7 @@ describe('v0.2 db pull & db diff parsers', () => {
     expect(run('db', 'diff', '--from', 'sqlite', '--url', dbPath).code).toBe(0)
 
     // Modify DB -> db diff detects drift and exits 1!
-    const db2 = new sqlite.DatabaseSync(dbPath)
+    const db2 = await openSqliteRw(dbPath)
     db2.exec('ALTER TABLE items ADD COLUMN stock INTEGER;')
     db2.close()
     const drifted = run('db', 'diff', '--from', 'sqlite', '--url', dbPath)

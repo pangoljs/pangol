@@ -134,14 +134,14 @@ export async function verifyAgentToken(
   const bodyB64 = rest.slice(0, dot)
   const sigB64 = rest.slice(dot + 1)
   const providedSig = fromBase64Url(sigB64)
-  if (providedSig === null) return null
+  if (providedSig === null || toBase64Url(providedSig) !== sigB64) return null
   const expectedSig = await signBytes(secret, enc.encode(bodyB64))
   if (providedSig.length !== expectedSig.length) return null
   let diff = 0
   for (let i = 0; i < expectedSig.length; i++) diff |= (providedSig[i] as number) ^ (expectedSig[i] as number)
   if (diff !== 0) return null
   const bodyBytes = fromBase64Url(bodyB64)
-  if (bodyBytes === null) return null
+  if (bodyBytes === null || toBase64Url(bodyBytes) !== bodyB64) return null
   try {
     const parsed = JSON.parse(dec.decode(bodyBytes)) as Record<string, unknown>
     if (

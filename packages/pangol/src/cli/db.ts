@@ -235,9 +235,27 @@ export function parseDrizzleSchema(ts: typeof TS, source: string): DbTable[] {
   return tables
 }
 
+async function openSqliteReadOnly(file: string): Promise<{ prepare(sql: string): { all(...args: unknown[]): Record<string, unknown>[] }; close(): void }> {
+  if ('Bun' in globalThis) {
+    const mod = await import('bun:sqlite' as string) as {
+      Database: new (path: string, opts?: { readonly?: boolean }) => {
+        prepare(sql: string): { all(...args: unknown[]): Record<string, unknown>[] }
+        close(): void
+      }
+    }
+    return new mod.Database(file, { readonly: true })
+  }
+  const mod = await import('node:sqlite' as string) as {
+    DatabaseSync: new (path: string, opts?: { readOnly?: boolean }) => {
+      prepare(sql: string): { all(...args: unknown[]): Record<string, unknown>[] }
+      close(): void
+    }
+  }
+  return new mod.DatabaseSync(file, { readOnly: true })
+}
+
 async function introspectSqlite(file: string): Promise<DbTable[]> {
-  const sqlite = await import('node:sqlite' as string) as { DatabaseSync: new (path: string, opts?: { readOnly?: boolean }) => { prepare(sql: string): { all(...args: unknown[]): Record<string, unknown>[] }; close(): void } }
-  const db = new sqlite.DatabaseSync(file, { readOnly: true })
+  const db = await openSqliteReadOnly(file)
   try {
     const rows = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
     const tables: DbTable[] = []

@@ -41,9 +41,12 @@ describe('v0.3 agent tokens, scopes, and opt-in MCP server', () => {
       agent: true,
     })
 
-    // Tampered token or wrong secret is rejected
-    const tampered = token.slice(0, -1) + (token.endsWith('a') ? 'b' : 'a')
-    expect(await verifyAgentToken(tampered, secret)).toBeNull()
+    // Tampered token (both trailing padding bit and interior byte) or wrong secret is rejected
+    const tamperedTail = token.slice(0, -1) + (token.endsWith('a') ? 'b' : 'a')
+    expect(await verifyAgentToken(tamperedTail, secret)).toBeNull()
+    const mid = token.length - 10
+    const tamperedMid = token.slice(0, mid) + (token[mid] === 'A' ? 'B' : 'A') + token.slice(mid + 1)
+    expect(await verifyAgentToken(tamperedMid, secret)).toBeNull()
     expect(await verifyAgentToken(token, 'another-secret-that-differs')).toBeNull()
     // Expired token is rejected
     const farFuture = Math.floor(Date.now() / 1000) + 10_000
